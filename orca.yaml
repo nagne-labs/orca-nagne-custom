@@ -1,0 +1,8 @@
+scripts:
+  setup: git rev-parse --is-inside-work-tree
+setupAgentStartupPolicy: wait-for-setup
+defaultTabs:
+  - title: Agent
+  - title: Git status
+    command: git status --short --branch
+    color: "#2563EB"

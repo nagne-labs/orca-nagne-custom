@@ -1,0 +1,79 @@
+# orca-nagne-custom
+
+Personal customizations for [Orca](https://orca.dev), in two parts. [한국어](README.ko.md)
+
+- **Sidebar presets** (repository root): a two-environment sidebar, macOS tab shortcuts and worktree defaults. Static files and one script; nothing to install.
+- **Focus panel plugin** ([`plugin/`](plugin/README.md)): an Orca plugin with one sidebar panel that lists this Mac and each paired Orca server as its own section. Workspaces where an agent is working, needs you, or finished show up; quiet ones fold away. Work quiet for 3 days or more folds; starred workspaces and bots stay on top.
+
+![Focus panel](plugin/docs/focus-panel.png)
+
+## Sidebar presets
+
+| Environment | Heading | Group color |
+| --- | --- | --- |
+| Home | 🟩 🏠 집 | Green |
+| Work | 🟦 🏢 회사 | Blue |
+
+Use each preset on the Orca runtime that owns the projects. A desktop paired with both runtimes can show both groups. The project lists stay independent.
+
+### Sidebar setup
+
+Requires Node.js 18+ and a running macOS Orca desktop. Tested with Orca 1.4.272 and its paired runtime. The script uses Orca's bundled runtime client for group operations. Set `ORCA_APP_PATH` if the application is installed outside the default location.
+
+```sh
+node bin/sidebar.mjs home --all
+node bin/sidebar.mjs work --environment "<paired-work-runtime>" --all
+```
+
+Preview is the default. Add `--apply` to save once you have checked the target. Pass `--repo "<exact display name>"` once per project to select specific projects, or omit the project flags to set up the heading only. Projects in another group keep their current placement. Run the same command after registering new projects to group them.
+
+For two independent local setups, run each role on its own machine without `--environment`. To undo the layout, move projects out of the group and remove the empty group in Orca.
+
+### Tab shortcuts
+
+Merge the four macOS bindings from [the snippet](keybindings.macos.snippet.json) into the existing `platforms.darwin` object in `~/.orca/keybindings.json`. Keep any unrelated entries.
+
+- **Cmd+Shift+[ / ]** cycles tabs of the same type.
+- **Cmd+Option+[ / ]** cycles all tab types.
+
+The two files above are static presets. Project names and paths, runtime IDs, accounts, and credentials stay on the machine where the script runs.
+
+### Worktree setup and Agent Dashboard
+
+This repository uses [`orca.yaml`](orca.yaml) to check the Git worktree during setup and open an Agent tab followed by a Git status tab. Adapt this file at the root of each project where you want these defaults. New worktrees read it from their checked-out revision. [Orca configuration reference](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/model/orca-yaml.mdx)
+
+In each desktop client, enable **Settings → Experimental → Agent Dashboard** and select **In-window**. The board can show sessions on both paired hosts, with host badges on remote sessions. [Agent Dashboard](https://orca.dev/docs/model/agents-sessions#agent-dashboard)
+
+When one project runs on both hosts, register a checkout of the same Git remote on each. Orca can show one canonical project with multiple host setups. Choose the host when creating a workspace. Use distinct branches when editing in parallel. To continue an existing session from the other desktop, open its original host and workspace. [Remote servers](https://orca.dev/docs/remote-servers)
+
+## Focus panel plugin
+
+Needs Orca 1.4.259 or newer with plugins turned on (Settings → Plugins). The plugin lives in `plugin/`, not at the repository root, so install that folder.
+
+From a local clone:
+
+```sh
+orca plugin install "$PWD/plugin"                                  # prints what it may access and a fingerprint
+orca plugin install "$PWD/plugin" --approve <fingerprint printed above>
+orca plugin open local.nagne-custom --panel focus
+```
+
+From GitHub (once pushed):
+
+```sh
+orca plugin install https://github.com/ggleebwg-stack/orca-nagne-custom/tree/main/plugin
+```
+
+Settings, access, and development commands: [plugin/README.md](plugin/README.md).
+
+Known limits:
+
+- **Paired servers are read once a minute.** The plugin API returns only this Orca's own workspaces (checked on Orca 1.4.304), so the worker reads each paired server through the Orca CLI bundled with Orca. This Mac updates at once; a paired server can be up to a minute behind. The CLI path is found automatically on macOS only.
+- **A finished row on a paired server clears when you press it in the panel**, or when its agent starts again. Orca does not tell the plugin that you opened that workspace some other way.
+- **Environment names come from a setting.** Write them in the plugin's `Environment names` setting (`local = 🏠 집`, `orca-Work = 🏢 회사`); left empty, sections keep Orca's names.
+
+## Global config sync
+
+[`sync/`](sync/README.md) holds the baseline for the global Claude Code and Codex config shared by all three machines, with `sync/check.py` to check and merge it.
+
+Unity skills are archived out of the global list in `~/.claude/skills-archive/unity/`; for a Unity project, copy them in with `mkdir -p .claude/skills && cp -R ~/.claude/skills-archive/unity/* .claude/skills/` from the project root.

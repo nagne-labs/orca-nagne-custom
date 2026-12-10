@@ -1,0 +1,298 @@
+import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { psResult } from './fixtures'
+import { remoteId, sourcesFromPs, type RemoteRead, type RemoteSource } from './remote'
+import { activateFocus } from './worker'
+import type { FocusItem } from './model'
+
+/** Every quiet row of a section, listed or folded. */
+const quietOf = (s?: { recent: FocusItem[]; older: FocusItem[] }) => (s ? [...s.recent, ...s.older] : [])
+
+let worker: TestWorker | undefined
+afterEach(async () => {
+  await worker?.deactivate()
+  worker = undefined
+})
+
+const LAST = Date.now() - 60 * 60_000
+
+function row(state: string, unread: boolean, extra: Record<string, unknown> = {}) {
+  return {
+    id: 'ws-1',
+    kind: 'worktree',
+    name: 'Fix login',
+    project: 'api',
+    projectId: 'p-api',
+    path: '/work/api/fix-login',
+    branch: 'fix-login',
+    hostId: 'local',
+    status: { state, unread, terminalCount: 1, lastActivityAt: LAST },
+    ...extra
+  }
+}
+const bot = (id: string, name: string, state = 'inactive') =>
+  row(state, false, { id, name, kind: 'folder', project: null, projectId: null, path: `/Users/me/.orca/bots/${id}`, hostId: null })
+const list = (...workspaces: unknown[]) => ({ workspaces, truncated: false })
+const agents = { agents: [{ terminalId: 't1', title: 'claude', agent: 'claude', state: 'working', stateStartedAt: 900, task: { title: 'Fix the login bug' } }] }
+
+/** The worker as `src/worker.ts` starts it, with a stand-in for the paired environments. */
+async function start(options: { settings?: Record<string, unknown>; remote?: RemoteSource; workspaces?: unknown; projects?: unknown[] } = {}) {
+  const host = mockHost({
+    results: {
+      'workspace.list': options.workspaces ?? list(row('working', false)),
+      'agents.list': agents,
+      'workspace.open': { opened: true },
+      'project.list': { projects: options.projects ?? [], truncated: false }
+    },
+    settings: (options.settings ?? {}) as never
+  })
+  let feature: { dispose(): void } | undefined
+  worker = await mountWorker(
+    {
+      default: (orca: OrcaWorkerApi) => {
+        feature = activateFocus(orca, { remote: options.remote })
+      },
+      deactivate: () => feature?.dispose()
+    },
+    { host }
+  )
+  // Orca sends every new subscriber the current context (none here); let it land before a test's own.
+  await worker.emit('workspace.changed', { context: null })
+  return host
+}
+
+const fresh = () => worker!.request('focus.list', { refresh: true })
+/** Orca shows this workspace now, as when you click it in the sidebar. */
+const focus = (workspaceId: string) => worker!.emit('workspace.changed', { context: { workspaceId, branch: 'b', displayName: workspaceId, terminals: [] } })
+
+function fakeRemote(read: () => Promise<RemoteRead>) {
+  const opened: [string, string][] = []
+  const remote: RemoteSource = {
+    read,
+    open: async (envId, selector) => {
+      opened.push([envId, selector])
+    }
+  }
+  return { remote, opened }
+}
+const workEnv = { id: 'e-work', name: 'orca-Work', error: null }
+
+test('a finished workspace stays listed until it is opened, then folds', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  let snap = await fresh()
+  assert.equal(snap.environments[0]?.active[0]?.status, 'working')
+  assert.equal(snap.environments[0]?.active[0]?.summary, 'Fix the login bug')
+  assert.equal(snap.environments[0]?.active[0]?.title, 'api · Fix login')
+
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('done', true)))
+  snap = await fresh()
+  assert.equal(snap.counts.done, 1)
+  const bar = host.callsOf('statusBar.update').at(-1) as unknown as { tone: string }
+  assert.equal(bar.tone, 'success')
+  assert.equal(host.callsOf('notifications.show').length, 0)
+
+  // The owner opened it: Orca clears unread.
+  host.respond('workspace.list', list(row('inactive', false)))
+  await focus('ws-1')
+  snap = await fresh()
+  assert.deepEqual(snap.environments[0]?.active, [])
+  assert.deepEqual(quietOf(snap.environments[0]).map((i) => [i.id, i.status]), [['ws-1', 'idle']])
+  assert.deepEqual(worker!.refusals, [])
+})
+
+test('linger keeps an opened row as seen', async () => {
+  const host = await start({ settings: { seenLingerMinutes: 10 } })
+  await focus('elsewhere')
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('done', true)))
+  await fresh()
+  host.respond('workspace.list', list(row('inactive', false)))
+  await focus('ws-1')
+  const snap = await fresh()
+  assert.equal(snap.environments[0]?.active[0]?.status, 'seen')
+})
+
+/** An agent works, then stops, and Orca turns on no unread flag (what Orca 1.4.304 does). */
+async function workThenStop(host: Awaited<ReturnType<typeof start>>) {
+  await fresh()
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('inactive', false)))
+  return fresh()
+}
+const statusOfRow = (snap: Awaited<ReturnType<typeof fresh>>) => [...snap.environments[0]!.active, ...quietOf(snap.environments[0])].map((i) => i.status)
+
+test('an agent that stops shows as done without any unread flag, until you go to its workspace', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  let snap = await workThenStop(host)
+  assert.deepEqual(statusOfRow(snap), ['done'])
+  assert.equal(snap.counts.done, 1)
+  assert.equal((host.callsOf('statusBar.update').at(-1) as unknown as { tone: string }).tone, 'success')
+
+  // Still done on a later refresh: nothing opened it.
+  assert.deepEqual(statusOfRow(await fresh()), ['done'])
+
+  await focus('ws-1')
+  snap = await fresh()
+  assert.deepEqual(statusOfRow(snap), ['idle'])
+  assert.equal(snap.counts.done, 0)
+})
+
+test('pressing a done row opens it and clears the mark', async () => {
+  const host = await start()
+  assert.deepEqual(statusOfRow(await workThenStop(host)), ['done'])
+  await worker!.request('focus.open', { id: 'ws-1' })
+  assert.deepEqual(statusOfRow(await fresh()), ['idle'])
+})
+
+test('a workspace that finished on screen stays done until you leave it', async () => {
+  const host = await start()
+  await focus('ws-1')
+  assert.deepEqual(statusOfRow(await workThenStop(host)), ['done'])
+  await focus('elsewhere')
+  assert.deepEqual(statusOfRow(await fresh()), ['idle'])
+})
+
+test('a done mark survives a restart of the worker', async () => {
+  const host = await start()
+  await workThenStop(host)
+  const kept = host.data().storage
+  await worker!.deactivate()
+  worker = undefined
+  const again = mockHost({
+    results: { 'workspace.list': list(row('inactive', false)), 'agents.list': { agents: [] }, 'project.list': { projects: [], truncated: false } },
+    storage: kept as never
+  })
+  let feature: { dispose(): void } | undefined
+  worker = await mountWorker({ default: (orca: OrcaWorkerApi) => void (feature = activateFocus(orca)), deactivate: () => feature?.dispose() }, { host: again })
+  assert.deepEqual(statusOfRow(await fresh()), ['done'])
+})
+
+test('an agent that starts again is working, not done', async () => {
+  const host = await start()
+  await workThenStop(host)
+  host.respond('agents.list', agents)
+  host.respond('workspace.list', list(row('working', false)))
+  assert.deepEqual(statusOfRow(await fresh()), ['working'])
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('inactive', false)))
+  assert.deepEqual(statusOfRow(await fresh()), ['done'])
+})
+
+test('notifies once when an agent finishes, if the setting is on', async () => {
+  const host = await start({ settings: { notifyOnDone: true } })
+  await fresh()
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('done', true)))
+  await fresh()
+  await fresh()
+  const shown = host.callsOf('notifications.show')
+  assert.equal(shown.length, 1)
+  assert.match((shown[0] as unknown as { title: string }).title, /Fix login/)
+})
+
+test('open asks Orca to show the workspace', async () => {
+  const host = await start()
+  await fresh()
+  assert.deepEqual(await worker!.request('focus.open', { id: 'ws-1' }), { opened: true })
+  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: 'ws-1' })
+})
+
+test('quiet workspaces of a project hidden in the sidebar are left out', async () => {
+  await start({
+    workspaces: list(row('inactive', false), row('inactive', false, { id: 'ws-2', projectId: 'p-secret', project: 'secret' })),
+    projects: [{ id: 'p-secret', name: 'secret', kind: 'git', hostId: 'local', path: '/s', hidden: true }]
+  })
+  const snap = await fresh()
+  assert.deepEqual(quietOf(snap.environments[0]).map((i) => i.id), ['ws-1'])
+})
+
+test('bots fold away until pinned; a pin is kept and counts toward the status bar', async () => {
+  const host = await start({ workspaces: list(row('inactive', false), bot('b1', '비서', 'working'), bot('b2', '감사봇')) })
+  let snap = await fresh()
+  assert.deepEqual(snap.bots.pinned, [])
+  assert.deepEqual(snap.bots.folded.map((b) => b.title), ['비서', '감사봇'])
+  assert.deepEqual(snap.counts, { working: 0, input: 0, done: 0, seen: 0 })
+
+  snap = await worker!.request('focus.pin', { id: 'b1', pinned: true })
+  assert.deepEqual(snap.bots.pinned.map((b) => b.title), ['비서'])
+  assert.deepEqual(snap.bots.folded.map((b) => b.title), ['감사봇'])
+  assert.equal(snap.counts.working, 1)
+  assert.deepEqual(host.data().storage['focus.pins'], ['b1'])
+
+  snap = await worker!.request('focus.pin', { id: 'b1', pinned: false })
+  assert.deepEqual(snap.bots.pinned, [])
+  assert.deepEqual(host.data().storage['focus.pins'], [])
+})
+
+test('paired environments get their own named sections, and a row opens over there', async () => {
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+  const host = await start({ remote, settings: { environments: 'local = 🏠 집\norca-Work = 🏢 회사' } })
+  const snap = await fresh()
+  assert.deepEqual(snap.environments.map((s) => [s.name, s.here]), [['🏠 집', true], ['🏢 회사', false]])
+  const work = snap.environments[1]!
+  assert.deepEqual(work.active.map((i) => [i.title, i.status, i.summary]), [['server-task · srv2-ocr-upgrade', 'working', 'Upgrade the OCR model']])
+  assert.deepEqual(quietOf(work).map((i) => i.title).sort(), ['my-project', 'pixel-game · main'])
+  assert.deepEqual(snap.bots.folded.map((b) => b.title), ['👑 Lead bot'])
+  assert.equal(snap.counts.working, 2)
+
+  const id = remoteId('e-work', 'identity:wt2:local:5e21')
+  assert.equal(work.active[0]!.id, id)
+  assert.deepEqual(await worker!.request('focus.open', { id }), { opened: true })
+  assert.deepEqual(opened, [['e-work', 'identity:wt2:local:5e21']])
+  assert.equal(host.callsOf('workspace.open').length, 0)
+})
+
+test('work that stops in a paired environment shows as done, and stays so while that environment is unreachable', async () => {
+  let step: 'working' | 'stopped' | 'down' = 'working'
+  const rows = () => {
+    const sources = sourcesFromPs('e-work', psResult)
+    if (step === 'stopped') for (const s of sources) Object.assign(s, { agents: [], ws: { ...s.ws, status: { ...s.ws.status!, state: 'inactive', unread: false } } })
+    return sources
+  }
+  const { remote } = fakeRemote(async () => {
+    if (step === 'down') throw new Error('runtime unavailable')
+    return { envs: [workEnv], sources: rows() }
+  })
+  await start({ remote })
+  const id = remoteId('e-work', 'identity:wt2:local:5e21')
+  assert.deepEqual((await fresh()).environments[1]!.active.map((i) => [i.id, i.status]), [[id, 'working']])
+  step = 'stopped'
+  assert.deepEqual((await fresh()).environments[1]!.active.map((i) => [i.id, i.status]), [[id, 'done']])
+  step = 'down'
+  await fresh()
+  step = 'stopped'
+  assert.deepEqual((await fresh()).environments[1]!.active.map((i) => [i.id, i.status]), [[id, 'done']])
+
+  await worker!.request('focus.open', { id })
+  assert.deepEqual((await fresh()).environments[1]!.active, [])
+})
+
+test('an environment that stops answering keeps its section and says why', async () => {
+  let fail = false
+  const { remote } = fakeRemote(async () => {
+    if (fail) throw new Error('runtime unavailable')
+    return { envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }
+  })
+  await start({ remote })
+  assert.equal((await fresh()).environments[1]?.error, null)
+  fail = true
+  const section = (await fresh()).environments[1]!
+  assert.equal(section.error, 'runtime unavailable')
+  assert.deepEqual([section.active, quietOf(section)], [[], []])
+  assert.ok(worker!.logs.some((line) => line.includes('runtime unavailable')))
+})
+
+test('with paired environments turned off, only this machine is read', async () => {
+  let reads = 0
+  const { remote } = fakeRemote(async () => {
+    reads += 1
+    return { envs: [workEnv], sources: [] }
+  })
+  await start({ remote, settings: { pairedEnvironments: false } })
+  const snap = await fresh()
+  assert.equal(reads, 0)
+  assert.deepEqual(snap.environments.map((s) => s.id), ['local'])
+})

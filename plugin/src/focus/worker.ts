@@ -1,0 +1,333 @@
+// The Focus feature's worker side: reads this Orca's workspaces through the plugin API and paired
+// environments through `remote`, keeps the list, pushes it to open panels and colors the status
+// bar item. All decisions live in model.ts.
+import type { OrcaWorkerApi } from 'orca/worker'
+import {
+  acknowledge,
+  advanceFinished,
+  advanceSeen,
+  allItems,
+  buildSnapshot,
+  isBotWorkspace,
+  liveStatus,
+  LOCAL_ENV,
+  newlyDone,
+  parseEnvLabels,
+  watchedItems,
+  withFinished,
+  type AgentRow,
+  type EnvMeta,
+  type FinishedMemory,
+  type FocusSnapshot,
+  type LiveStatus,
+  type SeenMemory,
+  type Source,
+  type WorkspaceRow
+} from './model'
+import type { AvatarSource } from './avatar'
+import { selectorOf, type RemoteRead, type RemoteSource } from './remote'
+import '../protocol'
+
+export const STATUS_BAR_ID = 'focus'
+const STATE_KEY = 'focus.state'
+const PINS_KEY = 'focus.pins'
+const POLL_MS = 15_000
+/** Each paired environment costs one CLI run per read, so they are read less often. */
+const REMOTE_POLL_MS = 60_000
+const DEBOUNCE_MS = 300
+
+type Stored = { seen: SeenMemory; done: string[]; busy?: string[]; finished?: FinishedMemory }
+
+type Settings = {
+  seenLingerMinutes: number
+  foldDays: number
+  environments: string
+  pairedEnvironments: boolean
+  notifyOnDone: boolean
+}
+
+function count(value: unknown, fallback: number): number {
+  const n = Number(value)
+  return Number.isFinite(n) && n >= 0 ? n : fallback
+}
+
+async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
+  const all = await orca.settings.get()
+  return {
+    seenLingerMinutes: count(all.seenLingerMinutes, 0),
+    foldDays: count(all.foldDays, 3),
+    environments: typeof all.environments === 'string' ? all.environments : '',
+    pairedEnvironments: all.pairedEnvironments !== false,
+    notifyOnDone: all.notifyOnDone === true
+  }
+}
+
+async function agentsOf(orca: OrcaWorkerApi, workspaceId: string): Promise<AgentRow[]> {
+  try {
+    const answer = await orca.host.call('agents.list', { workspaceId })
+    return answer.agents as AgentRow[]
+  } catch {
+    return []
+  }
+}
+
+/** Ids of the projects hidden in Orca's sidebar; none when this Orca cannot list projects. */
+async function hiddenProjects(orca: OrcaWorkerApi): Promise<Set<string>> {
+  try {
+    const answer = await orca.host.call('project.list', {})
+    return new Set(answer.projects.filter((p) => p.hidden).map((p) => p.id))
+  } catch {
+    return new Set()
+  }
+}
+
+export function statusBarText(counts: Record<LiveStatus, number>): {
+  text: string
+  tone: 'neutral' | 'accent' | 'success' | 'warning'
+  tooltip: string
+} {
+  const parts: string[] = []
+  if (counts.input) parts.push(`${counts.input}!`)
+  if (counts.done) parts.push(`${counts.done}✓`)
+  if (counts.working) parts.push(`${counts.working}…`)
+  const tone = counts.input ? 'warning' : counts.done ? 'success' : counts.working ? 'accent' : 'neutral'
+  const tooltip = `Focus: ${counts.input} need you, ${counts.done} finished (not opened), ${counts.working} working`
+  return { text: parts.length ? parts.join(' ') : '0', tone, tooltip }
+}
+
+const NO_REMOTE: RemoteRead = { envs: [], sources: [] }
+
+export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource; avatars?: AvatarSource } = {}): { dispose(): void } {
+  let snapshot: FocusSnapshot | null = null
+  /** Row id -> environment, for `focus.open`. */
+  let envOf = new Map<string, string>()
+  let previousDone = new Set<string>()
+  let previousBusy = new Set<string>()
+  let seen: SeenMemory = {}
+  let finished: FinishedMemory = {}
+  let pins: string[] = []
+  let loaded = false
+  /** The workspace Orca shows now; undefined until Orca says. */
+  let focused: string | null | undefined
+  let remote: RemoteRead = NO_REMOTE
+  let remoteRead = false
+  let remoteRunning: Promise<void> | null = null
+  let running: Promise<FocusSnapshot> | null = null
+  let again = false
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  async function load(): Promise<void> {
+    if (loaded) return
+    loaded = true
+    const stored = (await orca.storage.get(STATE_KEY)) as Stored | null
+    if (stored) {
+      seen = stored.seen ?? {}
+      previousDone = new Set(stored.done ?? [])
+      previousBusy = new Set(stored.busy ?? [])
+      finished = stored.finished ?? {}
+    }
+    const storedPins = await orca.storage.get(PINS_KEY)
+    if (Array.isArray(storedPins)) pins = storedPins.filter((p): p is string => typeof p === 'string')
+  }
+
+  /** One read of the paired environments at a time; a failed read keeps their names and says why. */
+  function readRemote(): Promise<void> {
+    remoteRunning ??= (async () => {
+      try {
+        const settings = await readSettings(orca)
+        if (!deps.remote || !settings.pairedEnvironments) {
+          remote = NO_REMOTE
+          return
+        }
+        remote = await deps.remote.read()
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        orca.log(`focus: paired environments not read: ${message}`)
+        remote = { envs: remote.envs.map((env) => ({ ...env, error: message })), sources: [] }
+      } finally {
+        remoteRead = true
+        remoteRunning = null
+      }
+    })()
+    return remoteRunning
+  }
+
+  async function localSources(): Promise<Source[]> {
+    const [list, hidden] = await Promise.all([orca.host.call('workspace.list', { includeStatus: true }), hiddenProjects(orca)])
+    // Rows of a paired server are read by `remote`; skip them here if Orca ever lists them too.
+    const rows = (list.workspaces as WorkspaceRow[]).filter((ws) => !ws.hostId?.startsWith('runtime:') || !deps.remote)
+
+    // Ask for agents only where something may be going on.
+    const candidates = rows.filter(
+      (ws) =>
+        seen[ws.id] !== undefined ||
+        ws.status?.unread ||
+        ws.status?.state === 'working' ||
+        ws.status?.state === 'permission' ||
+        ws.status?.state === 'done'
+    )
+    const agents = new Map<string, AgentRow[]>()
+    await Promise.all(candidates.map(async (ws) => agents.set(ws.id, await agentsOf(orca, ws.id))))
+
+    return Promise.all(
+      rows.map(async (ws) => {
+        const bot = isBotWorkspace(ws)
+        return {
+          env: LOCAL_ENV,
+          ws,
+          agents: agents.get(ws.id) ?? [],
+          bot,
+          hidden: !!ws.projectId && hidden.has(ws.projectId),
+          avatar: bot && deps.avatars ? await deps.avatars.of(ws.path) : null
+        }
+      })
+    )
+  }
+
+  async function compute(): Promise<FocusSnapshot> {
+    await load()
+    // The first list waits for the paired environments, so their rows are not taken for gone.
+    if (!remoteRead) await readRemote()
+    const settings = await readSettings(orca)
+    const now = Date.now()
+    const sources = [...(await localSources()), ...remote.sources]
+    const envs: EnvMeta[] = [{ id: LOCAL_ENV, name: LOCAL_ENV, error: null }, ...remote.envs]
+
+    const raw = new Map<string, LiveStatus | null>()
+    for (const source of sources) raw.set(source.ws.id, liveStatus(source.ws, source.agents))
+    const unreadable = (id: string) => remote.envs.some((env) => env.error && id.startsWith(`${env.id} `))
+    ;({ finished, busy: previousBusy } = advanceFinished(previousBusy, raw, finished, now, unreadable))
+    const live = withFinished(raw, finished)
+    seen = advanceSeen(previousDone, live, seen, now, settings.seenLingerMinutes)
+
+    const next = buildSnapshot({
+      envs,
+      sources,
+      live,
+      seen,
+      finished,
+      pins,
+      focused: focused ?? null,
+      options: { seenLingerMinutes: settings.seenLingerMinutes, foldDays: settings.foldDays, labels: parseEnvLabels(settings.environments) },
+      now
+    })
+
+    const justDone = newlyDone(previousDone, watchedItems(next))
+    if (settings.notifyOnDone && justDone.length > 0) {
+      await Promise.allSettled(
+        justDone.slice(0, 3).map((item) =>
+          orca.host.call('notifications.show', {
+            title: `${item.name} finished`,
+            body: [item.project, item.summary].filter(Boolean).join(' · ')
+          })
+        )
+      )
+    }
+    const items = allItems(next)
+    envOf = new Map(items.map((item) => [item.id, item.env]))
+    previousDone = new Set(items.filter((i) => i.status === 'done').map((i) => i.id))
+    await orca.storage.set(STATE_KEY, { seen, done: [...previousDone], busy: [...previousBusy], finished })
+    return next
+  }
+
+  async function publish(next: FocusSnapshot): Promise<void> {
+    const changed = JSON.stringify({ ...next, generatedAt: 0 }) !== JSON.stringify({ ...snapshot, generatedAt: 0 })
+    snapshot = next
+    if (!changed) return
+    orca.panels.post('focus.changed', next)
+    const bar = statusBarText(next.counts)
+    await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...bar, visible: true }).catch(() => undefined)
+  }
+
+  /** One refresh at a time; a request during one runs once more after it. */
+  function refresh(): Promise<FocusSnapshot> {
+    if (running) {
+      again = true
+      return running
+    }
+    running = (async () => {
+      try {
+        let result: FocusSnapshot
+        do {
+          again = false
+          result = await compute()
+          await publish(result)
+        } while (again)
+        return result
+      } finally {
+        running = null
+      }
+    })()
+    return running
+  }
+
+  function soon(): void {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      void refresh().catch((error) => orca.log(`focus refresh failed: ${String(error)}`))
+    }, DEBOUNCE_MS)
+  }
+
+  function remoteSoon(): void {
+    void readRemote().then(soon)
+  }
+
+  orca.panels.handle('focus.list', async (input) => {
+    if (input?.refresh) await readRemote()
+    if (input?.refresh || !snapshot) return refresh()
+    return snapshot
+  })
+  /**
+   * Orca moved to another workspace. Arriving at a finished one, or leaving one that finished while
+   * it was on screen, counts as having opened it.
+   */
+  async function onFocus(next: string | null): Promise<void> {
+    await load()
+    const previous = focused
+    focused = next
+    if (previous === undefined || previous === next) return
+    for (const id of [previous, next]) if (id) finished = acknowledge(finished, id)
+  }
+
+  orca.panels.handle('focus.open', async ({ id }) => {
+    await load()
+    finished = acknowledge(finished, id)
+    const env = envOf.get(id) ?? LOCAL_ENV
+    if (env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: id })
+    else if (deps.remote) await deps.remote.open(env, selectorOf(env, id))
+    else return { opened: false }
+    soon()
+    return { opened: true }
+  })
+  orca.panels.handle('focus.pin', async ({ id, pinned }) => {
+    await load()
+    pins = pinned ? [...new Set([...pins, id])] : pins.filter((p) => p !== id)
+    await orca.storage.set(PINS_KEY, pins)
+    return refresh()
+  })
+
+  const subscriptions = [
+    orca.events.on('agent.status.changed', soon),
+    orca.events.on('workspace.changed', async ({ context }) => {
+      await onFocus(context?.workspaceId ?? null)
+      soon()
+    }),
+    orca.events.on('workspace.created', soon),
+    orca.events.on('workspace.removed', soon),
+    orca.settings.onDidChange(remoteSoon)
+  ]
+  const poll = setInterval(soon, POLL_MS)
+  const remotePoll = setInterval(remoteSoon, REMOTE_POLL_MS)
+  soon()
+  remoteSoon()
+
+  return {
+    dispose() {
+      clearInterval(poll)
+      clearInterval(remotePoll)
+      if (timer) clearTimeout(timer)
+      for (const s of subscriptions) s.dispose()
+    }
+  }
+}

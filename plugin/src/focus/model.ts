@@ -1,0 +1,412 @@
+// Pure rules for the Focus panel: which workspaces are live, which fold away, how they split into
+// environment sections and the bot section. No host calls here, so every rule is unit-tested in
+// model.test.ts.
+
+/** One row of `workspace.list({ includeStatus: true })`. Paired environments are mapped to it too. */
+export type WorkspaceRow = {
+  id: string
+  kind: 'worktree' | 'folder'
+  name: string
+  project?: string | null
+  projectId?: string | null
+  path: string
+  branch: string | null
+  hostId: string | null
+  status?: {
+    state: 'working' | 'permission' | 'done' | 'active' | 'inactive'
+    unread: boolean
+    terminalCount: number
+    lastActivityAt: number | null
+  }
+}
+
+/** One agent of `agents.list({ workspaceId })`. */
+export type AgentRow = {
+  terminalId: string | null
+  title: string | null
+  agent: string | null
+  state: 'working' | 'blocked' | 'waiting' | 'done'
+  stateStartedAt: number
+  task?: { title: string } | null
+}
+
+/** The environment a workspace was read from: this Orca, or a paired Orca server. */
+export const LOCAL_ENV = 'local'
+
+/** One workspace with everything the rules need, whichever environment it came from. */
+export type Source = {
+  /** `LOCAL_ENV` or a paired environment's id. */
+  env: string
+  ws: WorkspaceRow
+  agents: readonly AgentRow[]
+  /** The workspace is an Orca bot's home. */
+  bot: boolean
+  /** Its project is hidden in Orca's own sidebar. */
+  hidden?: boolean
+  /** A bot's picture as a data URL, as Orca's sidebar shows it; null when unknown. */
+  avatar?: string | null
+}
+
+export type EnvMeta = {
+  id: string
+  /** The name Orca knows it by, e.g. `orca-Work`. */
+  name: string
+  /** Why its workspaces could not be read, else null. */
+  error: string | null
+}
+
+/** working: an agent runs. input: an agent waits for you. done: it stopped and you have not opened the workspace since. seen: opened, lingering. */
+export type LiveStatus = 'working' | 'input' | 'done' | 'seen'
+/** idle: nothing is going on; these rows fold away. */
+export type FocusStatus = LiveStatus | 'idle'
+
+export type FocusItem = {
+  id: string
+  env: string
+  /** `project · workspace`, or just one of them when they say the same thing. */
+  title: string
+  name: string
+  project: string
+  status: FocusStatus
+  agent: string | null
+  /** The agent's task or tab title, else null. */
+  summary: string | null
+  /** When the current status began, or the last activity of an idle row (ms). */
+  since: number
+  bot: boolean
+  pinned: boolean
+  /** A bot's picture as a data URL, else null. */
+  avatar: string | null
+}
+
+export type EnvSection = {
+  id: string
+  name: string
+  /** This Orca's own machine. */
+  here: boolean
+  error: string | null
+  /** Rows you starred, whatever their status, most urgent first; always listed on top. */
+  pinned: FocusItem[]
+  /** Rows that need a look, most urgent first. */
+  active: FocusItem[]
+  /** Quiet rows newer than the fold age, most recent first; listed under the live rows. */
+  recent: FocusItem[]
+  /** Quiet rows at least the fold age old, most recent first; they sit in a fold. */
+  older: FocusItem[]
+  /** Older rows past the row cap, only counted. */
+  olderHidden: number
+}
+
+export type BotSection = {
+  /** Bots you pulled out; always listed. */
+  pinned: FocusItem[]
+  /** Every other bot; listed inside the fold. */
+  folded: FocusItem[]
+}
+
+export type FocusSnapshot = {
+  environments: EnvSection[]
+  bots: BotSection
+  /** Environment rows and pinned bots. Folded bots are left out on purpose. */
+  counts: Record<LiveStatus, number>
+  /** Quiet rows at least this many days old are folded; the fold's title says it. */
+  foldDays: number
+  /** The workspace Orca shows now on this machine, for the highlight; null when none or unknown. */
+  focused: string | null
+  generatedAt: number
+}
+
+/** Workspace id -> when we noticed you opened it after it finished (ms). */
+export type SeenMemory = Record<string, number>
+
+/** Workspace id -> when we noticed its agent stop (ms). Kept until you open the workspace. */
+export type FinishedMemory = Record<string, number>
+
+export type ViewOptions = {
+  /** How long a done row stays after you opened it, in minutes. */
+  seenLingerMinutes: number
+  /** Quiet rows at least this many days old fold away; 0 folds every quiet row. */
+  foldDays: number
+  labels: readonly EnvLabel[]
+}
+
+/** Folded quiet rows listed per environment before the rest is only counted. */
+export const IDLE_ROW_CAP = 30
+const DAY_MS = 86_400_000
+
+/** Orca bots and other workspaces that belong to no project. */
+export function isBotWorkspace(ws: Pick<WorkspaceRow, 'projectId' | 'path'>): boolean {
+  if (!ws.projectId) return true
+  return /[\\/]\.orca[\\/]bots[\\/]/.test(ws.path)
+}
+
+/** The workspace's own status, before seen-memory: null means "nothing going on". */
+export function liveStatus(ws: WorkspaceRow, agents: readonly AgentRow[] = []): Exclude<LiveStatus, 'seen'> | null {
+  const state = ws.status?.state
+  if (state === 'permission' || agents.some((a) => a.state === 'blocked' || a.state === 'waiting')) {
+    return 'input'
+  }
+  if (state === 'working' || agents.some((a) => a.state === 'working')) return 'working'
+  if (ws.status?.unread) return 'done'
+  return null
+}
+
+const isBusy = (status: LiveStatus | null | undefined): boolean => status === 'working' || status === 'input'
+
+/**
+ * Moves finished-memory forward one refresh. Orca's own unread flag does not reliably turn on
+ * when an agent stops (checked on Orca 1.4.304), so the stop is noticed here: a workspace that was
+ * busy last time and is not busy now is remembered as finished. The mark goes when its agent
+ * starts again, when the workspace is gone, or when `acknowledge` says you opened it. Rows that
+ * could not be read this time (`unreadable`, e.g. their environment did not answer) keep their state.
+ */
+export function advanceFinished(
+  previousBusy: ReadonlySet<string>,
+  live: ReadonlyMap<string, LiveStatus | null>,
+  memory: FinishedMemory,
+  now: number,
+  unreadable: (id: string) => boolean = () => false
+): { finished: FinishedMemory; busy: Set<string> } {
+  const finished: FinishedMemory = {}
+  const busy = new Set<string>()
+  for (const [id, at] of Object.entries(memory)) {
+    if (unreadable(id) || (live.has(id) && !isBusy(live.get(id)))) finished[id] = at
+  }
+  for (const id of previousBusy) {
+    if (unreadable(id)) busy.add(id)
+    else if (live.has(id) && !isBusy(live.get(id))) finished[id] = now
+  }
+  for (const [id, status] of live) if (isBusy(status)) busy.add(id)
+  return { finished, busy }
+}
+
+/** Finished-memory without a workspace you just opened. */
+export function acknowledge(memory: FinishedMemory, id: string): FinishedMemory {
+  const { [id]: _opened, ...rest } = memory
+  return rest
+}
+
+/** Each workspace's status with finished-memory applied: a remembered stop reads as `done`. */
+export function withFinished(live: ReadonlyMap<string, LiveStatus | null>, finished: FinishedMemory): Map<string, LiveStatus | null> {
+  const next = new Map<string, LiveStatus | null>()
+  for (const [id, status] of live) next.set(id, status ?? (finished[id] !== undefined ? 'done' : null))
+  return next
+}
+
+/**
+ * Moves seen-memory forward one refresh. A workspace that was `done` last time and is no longer
+ * live (you opened it, so Orca cleared `unread`) is remembered as seen now. Entries past the
+ * linger window, or that became live again, are dropped.
+ */
+export function advanceSeen(
+  previousDone: ReadonlySet<string>,
+  live: ReadonlyMap<string, LiveStatus | null>,
+  memory: SeenMemory,
+  now: number,
+  lingerMinutes: number
+): SeenMemory {
+  const lingerMs = Math.max(0, lingerMinutes) * 60_000
+  const next: SeenMemory = {}
+  if (lingerMs === 0) return next
+  for (const [id, at] of Object.entries(memory)) {
+    if (live.get(id)) continue
+    if (now - at < lingerMs) next[id] = at
+  }
+  for (const id of previousDone) {
+    if (live.has(id) && live.get(id) === null && next[id] === undefined) next[id] = now
+  }
+  return next
+}
+
+/** A short line for the row: the agent's task, else its tab title. */
+export function summaryOf(agents: readonly AgentRow[]): { agent: string | null; summary: string | null; since: number | null } {
+  const ordered = [...agents].sort((a, b) => rank(a.state) - rank(b.state) || b.stateStartedAt - a.stateStartedAt)
+  const first = ordered[0]
+  if (!first) return { agent: null, summary: null, since: null }
+  const summary = first.task?.title?.trim() || first.title?.trim() || null
+  return { agent: first.agent, summary, since: first.stateStartedAt }
+}
+
+function rank(state: AgentRow['state']): number {
+  return state === 'blocked' || state === 'waiting' ? 0 : state === 'working' ? 1 : 2
+}
+
+/** `orca-Work = 🏢 회사` per line: the left side is an environment's id or name, `local` is this machine. */
+export type EnvLabel = { key: string; label: string }
+
+export function parseEnvLabels(text: string): EnvLabel[] {
+  const labels: EnvLabel[] = []
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const eq = line.indexOf('=')
+    if (eq <= 0) continue
+    const key = line.slice(0, eq).trim().toLowerCase()
+    const label = line.slice(eq + 1).trim()
+    if (key && label) labels.push({ key, label })
+  }
+  return labels
+}
+
+function labelIndex(env: Pick<EnvMeta, 'id' | 'name'>, labels: readonly EnvLabel[]): number {
+  return labels.findIndex((l) => l.key === env.id.toLowerCase() || l.key === env.name.toLowerCase())
+}
+
+export function envName(env: Pick<EnvMeta, 'id' | 'name'>, labels: readonly EnvLabel[]): string {
+  const i = labelIndex(env, labels)
+  if (i !== -1) return labels[i]!.label
+  return env.id === LOCAL_ENV ? 'This Mac' : env.name
+}
+
+/** `project · workspace`; one of them alone when the workspace is just the project's main checkout. */
+export function titleOf(project: string, name: string): string {
+  const p = project.trim()
+  const n = name.trim()
+  if (!p || p.toLowerCase() === n.toLowerCase()) return n
+  if (!n) return p
+  return `${p} · ${n}`
+}
+
+export function projectNameOf(ws: WorkspaceRow): string {
+  return ws.project?.trim() || ''
+}
+
+function toItem(source: Source, status: FocusStatus, pinned: boolean, now: number, finishedAt?: number): FocusItem {
+  const { ws } = source
+  const info = summaryOf(source.agents)
+  const lastActivity = ws.status?.lastActivityAt ?? 0
+  const project = source.bot ? '' : projectNameOf(ws)
+  const live = status === 'working' || status === 'input'
+  return {
+    id: ws.id,
+    env: source.env,
+    title: titleOf(project, ws.name),
+    name: ws.name,
+    project,
+    status,
+    agent: info.agent,
+    summary: info.summary,
+    since: live ? (info.since ?? (lastActivity || now)) : (status === 'done' && finishedAt) || lastActivity || (status === 'idle' ? 0 : now),
+    bot: source.bot,
+    pinned,
+    avatar: source.avatar ?? null
+  }
+}
+
+const STATUS_ORDER: Record<FocusStatus, number> = { input: 0, done: 1, working: 2, seen: 3, idle: 4 }
+
+function byUrgency(a: FocusItem, b: FocusItem): number {
+  return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.since - a.since || a.title.localeCompare(b.title)
+}
+
+/**
+ * Builds what the panel draws. Environments come in label order (this machine first among the
+ * unlabeled). In each one, live rows are listed and quiet rows fold away; quiet rows of hidden
+ * projects are dropped. Bots form their own section: pinned ones listed, the rest folded.
+ */
+export function buildSnapshot(input: {
+  envs: readonly EnvMeta[]
+  sources: readonly Source[]
+  live: ReadonlyMap<string, LiveStatus | null>
+  seen: SeenMemory
+  finished?: FinishedMemory
+  pins: readonly string[]
+  focused?: string | null
+  options: ViewOptions
+  now: number
+}): FocusSnapshot {
+  const { envs, sources, live, seen, options, now } = input
+  const finished = input.finished ?? {}
+  const pins = new Set(input.pins)
+  const foldMs = Math.max(0, options.foldDays) * DAY_MS
+
+  const sections = new Map<string, EnvSection>()
+  for (const env of envs) {
+    sections.set(env.id, {
+      id: env.id,
+      name: envName(env, options.labels),
+      here: env.id === LOCAL_ENV,
+      error: env.error,
+      pinned: [],
+      active: [],
+      recent: [],
+      older: [],
+      olderHidden: 0
+    })
+  }
+  const bots: BotSection = { pinned: [], folded: [] }
+
+  for (const source of sources) {
+    const status: FocusStatus = live.get(source.ws.id) ?? (seen[source.ws.id] !== undefined ? 'seen' : 'idle')
+    if (source.bot) {
+      const pinned = pins.has(source.ws.id)
+      ;(pinned ? bots.pinned : bots.folded).push(toItem(source, status, pinned, now, finished[source.ws.id]))
+      continue
+    }
+    const section = sections.get(source.env)
+    if (!section) continue
+    if (pins.has(source.ws.id)) {
+      section.pinned.push(toItem(source, status, true, now, finished[source.ws.id]))
+      continue
+    }
+    if (status !== 'idle') {
+      section.active.push(toItem(source, status, false, now, finished[source.ws.id]))
+      continue
+    }
+    if (source.hidden) continue
+    const item = toItem(source, status, false, now)
+    ;(now - item.since < foldMs ? section.recent : section.older).push(item)
+  }
+
+  for (const section of sections.values()) {
+    section.pinned.sort(byUrgency)
+    section.active.sort(byUrgency)
+    section.recent.sort(byUrgency)
+    section.older.sort(byUrgency)
+    if (section.older.length > IDLE_ROW_CAP) {
+      section.olderHidden = section.older.length - IDLE_ROW_CAP
+      section.older.length = IDLE_ROW_CAP
+    }
+  }
+  bots.pinned.sort(byUrgency)
+  bots.folded.sort(byUrgency)
+
+  const order = (env: EnvMeta): number => {
+    const i = labelIndex(env, options.labels)
+    if (i !== -1) return i
+    return options.labels.length + (env.id === LOCAL_ENV ? 0 : 1)
+  }
+  const environments = [...envs]
+    .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))
+    .map((env) => sections.get(env.id)!)
+
+  return {
+    environments,
+    bots,
+    counts: countStatuses([...environments.flatMap((s) => [...s.pinned, ...s.active]), ...bots.pinned]),
+    foldDays: Math.max(0, options.foldDays),
+    focused: input.focused ?? null,
+    generatedAt: now
+  }
+}
+
+export function countStatuses(items: readonly FocusItem[]): Record<LiveStatus, number> {
+  const counts: Record<LiveStatus, number> = { working: 0, input: 0, done: 0, seen: 0 }
+  for (const item of items) if (item.status !== 'idle') counts[item.status] += 1
+  return counts
+}
+
+/** Every row the snapshot lists, folded ones included. */
+export function allItems(snapshot: FocusSnapshot): FocusItem[] {
+  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active, ...s.recent, ...s.older]), ...snapshot.bots.pinned, ...snapshot.bots.folded]
+}
+
+/** Rows that count toward the status bar and notifications: environment rows and pinned bots. */
+export function watchedItems(snapshot: FocusSnapshot): FocusItem[] {
+  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active]), ...snapshot.bots.pinned]
+}
+
+/** Rows that just became `done` (finished since the last refresh). */
+export function newlyDone(previousDone: ReadonlySet<string>, items: readonly FocusItem[]): FocusItem[] {
+  return items.filter((i) => i.status === 'done' && !previousDone.has(i.id))
+}

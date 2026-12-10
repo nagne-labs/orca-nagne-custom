@@ -1,0 +1,69 @@
+import { assert, describe, test } from 'orca/testing'
+import { psResult } from './fixtures'
+import { liveStatus, summaryOf } from './model'
+import { remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
+
+describe('reading a paired environment', () => {
+  const sources = sourcesFromPs('e-work', psResult)
+  const byName = (name: string) => sources.find((s) => s.ws.name === name)!
+
+  test('every workspace but the archived one becomes a row of that environment', () => {
+    assert.deepEqual(sources.map((s) => s.ws.name), ['my-project', 'main', 'srv2-ocr-upgrade', '👑 Lead bot'])
+    assert.ok(sources.every((s) => s.env === 'e-work' && s.ws.hostId === 'runtime:e-work'))
+  })
+
+  test('a row keeps its project, branch and last activity', () => {
+    const row = byName('main').ws
+    assert.equal(row.project, 'pixel-game')
+    assert.equal(row.projectId, '22222222-2222-4222-8222-222222222222')
+    assert.equal(row.branch, 'main')
+    assert.equal(row.kind, 'worktree')
+    assert.equal(row.status?.lastActivityAt, 1796919136272)
+  })
+
+  test('status follows the same rules as this machine', () => {
+    assert.equal(liveStatus(byName('my-project').ws, byName('my-project').agents), null)
+    assert.equal(liveStatus(byName('main').ws, byName('main').agents), null)
+    assert.equal(liveStatus(byName('srv2-ocr-upgrade').ws, byName('srv2-ocr-upgrade').agents), 'working')
+    assert.equal(liveStatus(byName('👑 Lead bot').ws, byName('👑 Lead bot').agents), 'done')
+  })
+
+  test('an agent brings its task title, else its conversation name; unknown states are skipped', () => {
+    assert.deepEqual(summaryOf(byName('main').agents), { agent: 'claude', summary: 'Sword trail effect, second pass', since: 1796909424126 })
+    assert.equal(byName('srv2-ocr-upgrade').agents.length, 1)
+    assert.equal(summaryOf(byName('srv2-ocr-upgrade').agents).summary, 'Upgrade the OCR model')
+  })
+
+  test("a bot's home is a bot with no project", () => {
+    const bot = byName('👑 Lead bot')
+    assert.equal(bot.bot, true)
+    assert.equal(bot.ws.project, null)
+    assert.equal(bot.ws.kind, 'folder')
+    assert.ok(sources.filter((s) => s.bot).length === 1)
+  })
+
+  test('a row id carries the selector that opens it there', () => {
+    const id = byName('my-project').ws.id
+    assert.equal(id, remoteId('e-work', 'identity:wt2:local:33333333-3333-4333-8333-333333333333'))
+    assert.equal(selectorOf('e-work', id), 'identity:wt2:local:33333333-3333-4333-8333-333333333333')
+  })
+
+  test('an answer without rows gives none', () => {
+    assert.deepEqual(sourcesFromPs('e', null), [])
+    assert.deepEqual(sourcesFromPs('e', { worktrees: 'nope' }), [])
+  })
+})
+
+describe('finding the Orca CLI', () => {
+  test('on macOS it is the one inside the app this worker runs in', () => {
+    assert.equal(
+      resolveCli('/Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper', 'darwin'),
+      '/Applications/Orca.app/Contents/Resources/bin/orca'
+    )
+  })
+
+  test('elsewhere it is `orca` on PATH', () => {
+    assert.equal(resolveCli('C:\\Program Files\\Orca\\Orca.exe', 'win32'), 'orca')
+    assert.equal(resolveCli('/usr/bin/node', 'darwin'), 'orca')
+  })
+})

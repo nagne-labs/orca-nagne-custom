@@ -1,0 +1,79 @@
+# orca-nagne-custom
+
+[Orca](https://orca.dev) 개인 설정 모음으로, 두 부분으로 나뉩니다. [English](README.md)
+
+- **사이드바 프리셋**(저장소 루트): 집·회사 프로젝트 그룹, Mac 탭 단축키, 작업 공간 기본값. 정적 파일과 스크립트 하나이며 설치가 필요 없습니다.
+- **Focus 패널 플러그인**([`plugin/`](plugin/README.md)): 이 Mac과 페어링한 Orca 서버를 환경별 섹션으로 보여주는 Orca 플러그인 패널입니다. 에이전트가 작업 중이거나, 내 입력을 기다리거나, 끝난 워크스페이스는 보이고 비활성은 접힙니다. 3일 넘게 쉰 작업은 접히고, 별을 켠 프로젝트와 봇은 항상 위에 보입니다.
+
+![Focus 패널](plugin/docs/focus-panel.png)
+
+## 사이드바 프리셋
+
+| 환경 | 사이드바 제목 | 그룹 색상 |
+| --- | --- | --- |
+| 집 | 🟩 🏠 집 | 초록 |
+| 회사 | 🟦 🏢 회사 | 파랑 |
+
+프로젝트를 등록한 Orca 런타임에 각 설정을 적용합니다. 양쪽 런타임이 페어링된 화면에서는 두 그룹을 함께 볼 수 있고, 프로젝트 목록은 환경별로 관리합니다.
+
+### 사이드바 적용
+
+Node.js 18 이상과 실행 중인 macOS Orca가 필요합니다. Orca 1.4.272 및 페어링된 런타임에서 확인했습니다. 그룹 조작에는 Orca에 포함된 런타임 클라이언트를 사용합니다. 앱 설치 위치가 다르면 `ORCA_APP_PATH`를 지정하세요.
+
+```sh
+node bin/sidebar.mjs home --all
+node bin/sidebar.mjs work --environment "<회사 런타임 별칭>" --all
+```
+
+기본은 미리보기입니다. 적용 대상이 맞다면 `--apply`를 덧붙입니다. 일부만 선택하려면 `--repo "<정확한 표시 이름>"`을 프로젝트마다 넣습니다. 프로젝트 옵션을 빼면 그룹 제목과 색상만 설정합니다. 다른 그룹에 있는 프로젝트는 그곳에 둡니다. 새 프로젝트 등록 후 같은 명령을 실행하면 그룹에 추가됩니다.
+
+서로 독립된 컴퓨터에서는 각 컴퓨터에서 `--environment` 없이 해당 역할을 실행합니다. 되돌릴 때는 Orca에서 프로젝트를 그룹 밖으로 옮긴 후 빈 그룹을 제거합니다.
+
+### 탭 단축키
+
+[단축키 스니펫](keybindings.macos.snippet.json)의 네 항목을 `~/.orca/keybindings.json`의 기존 `platforms.darwin`에 병합합니다.
+
+- **Cmd+Shift+[ / ]** 같은 종류의 탭 순환
+- **Cmd+Option+[ / ]** 모든 종류의 탭 순환
+
+이 저장소에는 정적 설정만 넣습니다. 프로젝트 이름과 경로, 런타임 ID, 계정과 인증 정보는 각 환경에 남습니다.
+
+### 작업 공간 초기화와 Agent Dashboard
+
+이 저장소의 [`orca.yaml`](orca.yaml)은 초기화 때 Git 작업 트리를 확인하고 Agent 탭과 Git status 탭을 엽니다. 이 구성이 필요한 프로젝트의 루트에서 프로젝트에 맞게 적용합니다. 새 작업 공간이 체크아웃한 리비전에서 설정을 읽습니다. [Orca 설정 레퍼런스](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/model/orca-yaml.mdx)
+
+각 데스크톱에서 **Settings → Experimental → Agent Dashboard**를 켜고 **In-window**를 선택합니다. 페어링된 두 호스트의 세션을 보드에 띄울 수 있고 원격 세션에는 호스트 배지가 표시됩니다. [Agent Dashboard 문서](https://orca.dev/docs/model/agents-sessions#agent-dashboard)
+
+같은 프로젝트를 두 환경에서 작업할 때는 같은 Git 원격의 체크아웃을 각각 등록합니다. Orca는 하나의 프로젝트 아래 여러 호스트의 작업 환경을 표시할 수 있습니다. 작업 공간 생성 시 호스트를 선택하고 동시 작업에는 서로 다른 브랜치를 사용합니다. 진행 중인 세션을 다른 데스크톱에서 이어갈 때는 원래 호스트의 작업 공간을 엽니다. [원격 서버 문서](https://orca.dev/docs/remote-servers)
+
+## Focus 패널 플러그인
+
+Orca 1.4.259 이상에서 플러그인을 켜야 합니다(Settings → Plugins). 플러그인은 저장소 루트가 아니라 `plugin/` 폴더에 있으므로 그 폴더를 설치합니다.
+
+로컬 클론에서:
+
+```sh
+orca plugin install "$PWD/plugin"                                  # 접근 권한과 지문(fingerprint)을 출력
+orca plugin install "$PWD/plugin" --approve <위에서 출력된 지문>
+orca plugin open local.nagne-custom --panel focus
+```
+
+GitHub에서(푸시 후):
+
+```sh
+orca plugin install https://github.com/ggleebwg-stack/orca-nagne-custom/tree/main/plugin
+```
+
+설정, 권한, 개발 명령은 [plugin/README.md](plugin/README.md)에 있습니다.
+
+알려진 한계:
+
+- **페어링한 서버는 1분마다 읽습니다.** 플러그인 API는 이 Orca 자체의 워크스페이스만 돌려주므로(Orca 1.4.304에서 확인), 워커가 Orca에 들어 있는 CLI로 페어링한 서버를 읽습니다. 이 Mac은 바로 갱신되고, 페어링한 서버는 최대 1분 늦을 수 있습니다. CLI 경로는 macOS에서만 자동으로 찾습니다.
+- **페어링한 서버의 완료 표시는 패널에서 그 행을 눌러야 지워집니다.** 에이전트가 다시 시작해도 지워집니다. 다른 방법으로 그 워크스페이스를 열었는지는 Orca가 플러그인에 알려주지 않습니다.
+- **환경 이름은 설정에서 정합니다.** 플러그인 설정 `Environment names`에 `local = 🏠 집`, `orca-Work = 🏢 회사` 형식으로 적습니다. 비워두면 Orca가 쓰는 이름 그대로 보입니다.
+
+## 전역 설정 동기화
+
+[`sync/`](sync/README.md)에 세 기기가 함께 쓰는 Claude Code·Codex 전역 설정 기준과, 이를 검사하고 병합하는 `sync/check.py`가 있습니다.
+
+Unity 스킬은 전역 목록에서 빼 `~/.claude/skills-archive/unity/`에 보관합니다. Unity 프로젝트에서는 프로젝트 루트에서 `mkdir -p .claude/skills && cp -R ~/.claude/skills-archive/unity/* .claude/skills/`로 복사합니다.

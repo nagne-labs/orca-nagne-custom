@@ -1,0 +1,14 @@
+{
+  "home": {
+    "plainName": "집",
+    "previousName": "🏠 집",
+    "name": "🟩 🏠 집",
+    "color": "#16A34A"
+  },
+  "work": {
+    "plainName": "회사",
+    "previousName": "🏢 회사",
+    "name": "🟦 🏢 회사",
+    "color": "#2563EB"
+  }
+}

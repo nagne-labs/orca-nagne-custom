@@ -1,0 +1,111 @@
+{
+  "manifestVersion": 2,
+  "id": "nagne-custom",
+  "name": "orca-nagne-custom",
+  "version": "0.3.0",
+  "description": "Personal Orca customizations. First one: a Focus panel with one section per environment (this Mac and paired Orca servers) where live and recent workspaces are listed, work quiet for days folds away, starred workspaces and bots stay on top, and bots show their pictures.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "focus",
+        "title": "Focus",
+        "icon": "activity",
+        "entry": "src/focus/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "focus",
+        "text": "Focus",
+        "icon": "activity",
+        "tone": "neutral",
+        "tooltip": "Focus: workspaces that need you"
+      }
+    ],
+    "settings": [
+      {
+        "key": "environments",
+        "title": "Environment names",
+        "description": "One per line: `environment = name`, in the order to list them. `local` is this machine; a paired Orca server goes by its id or name (`orca environment list`). Unnamed ones keep Orca's name.",
+        "type": "string",
+        "default": "",
+        "multiline": true,
+        "placeholder": "local = 🏠 집\norca-Work = 🏢 회사\norca-Laptop = 💻 맥북"
+      },
+      {
+        "key": "pairedEnvironments",
+        "title": "Include paired Orca servers",
+        "description": "Reads each paired server once a minute through the Orca CLI bundled with this Orca. Off: only this machine's workspaces.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "foldDays",
+        "title": "Fold quiet workspaces after this many days",
+        "description": "Quiet workspaces newer than this are listed under the live ones; older ones sit in a fold. 0 folds every quiet workspace.",
+        "type": "integer",
+        "default": 3,
+        "minimum": 0,
+        "maximum": 365
+      },
+      {
+        "key": "seenLingerMinutes",
+        "title": "Keep a finished row after opening it (minutes)",
+        "description": "0 drops a finished row into the fold as soon as you open its workspace.",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 1440
+      },
+      {
+        "key": "notifyOnDone",
+        "title": "Desktop notification when an agent finishes",
+        "description": "Off: only the status bar item turns green.",
+        "type": "boolean",
+        "default": false
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}

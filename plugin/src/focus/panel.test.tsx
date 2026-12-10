@@ -1,0 +1,147 @@
+import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import { threeEnvironments } from './fixtures'
+import type { FocusSnapshot } from './model'
+import * as panelModule from './panel'
+
+let panel: TestPanel | undefined
+afterEach(() => panel?.unmount())
+
+function hostWith(snapshot: FocusSnapshot, log: { opened: string[]; pins: [string, boolean][] } = { opened: [], pins: [] }) {
+  return mockHost({
+    requests: {
+      'focus.list': () => snapshot,
+      'focus.open': ({ id }) => {
+        log.opened.push(id)
+        return { opened: true }
+      },
+      'focus.pin': ({ id, pinned }) => {
+        log.pins.push([id, pinned])
+        return snapshot
+      }
+    }
+  })
+}
+
+type Node = { type: string; props?: Record<string, unknown>; children?: (Node | string)[] }
+
+/** Whether the fold with this title is drawn open, read from the drawn tree. */
+function isOpen(title: string): unknown {
+  const walk = (node: Node | string): Node | undefined => {
+    if (typeof node === 'string') return undefined
+    if (node.type === 'Collapsible' && node.props?.title === title) return node
+    for (const child of node.children ?? []) {
+      const hit = walk(child)
+      if (hit) return hit
+    }
+    return undefined
+  }
+  const fold = walk(panel!.tree() as Node)
+  assert.ok(fold, `no fold titled ${title}`)
+  return fold.props?.open
+}
+const fold = (title: string) => ({ type: 'Collapsible', label: title })
+
+test('lists each environment; a busy one is open, quiet and unreachable ones are closed', async () => {
+  const log = { opened: [] as string[], pins: [] as [string, boolean][] }
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments, log), locale: 'en' })
+  assert.equal(isOpen('🏠 집'), true)
+  assert.equal(isOpen('🏢 회사'), false)
+  assert.equal(isOpen('💻 맥북'), false)
+  assert.ok(panel.find({ text: /Keep the query string/ }))
+  await panel.press({ role: 'button', text: /Payment webhook retry/ })
+  assert.deepEqual(log.opened, ['w2'])
+  assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.refusals, [])
+  assert.deepEqual(panel.warnings, [])
+})
+
+test('quiet rows 3 days or older sit in a closed fold that remembers being opened', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  assert.equal(panel.find({ text: 'web · Old idle branch' }), null)
+  assert.equal(isOpen('Quiet 3d+ 3'), false)
+  await panel.toggle(fold('Quiet 3d+ 3'))
+  assert.equal(isOpen('Quiet 3d+ 3'), true)
+  assert.ok(panel.find({ text: 'web · Old idle branch' }))
+  assert.ok(panel.find({ text: '2 more not listed' }))
+  assert.deepEqual(panel.persisted.plugin['focus.view'], { env: {}, older: { local: true }, bots: null })
+})
+
+test('a fold state saved by the previous version still draws', async () => {
+  const persisted = { plugin: { 'focus.view': { env: { local: true }, idle: { local: true }, bots: true } } }
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en', persisted })
+  assert.equal(isOpen('Quiet 3d+ 3'), false)
+  assert.deepEqual(panel.errors, [])
+})
+
+test('a bot with a picture shows it beside its name', async () => {
+  const pic = 'assets/mascots/H1.png'
+  const bots = { pinned: [{ ...threeEnvironments.bots.pinned[0]!, avatar: pic }], folded: threeEnvironments.bots.folded }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, bots }), locale: 'en' })
+  const images = panel.findAll({ type: 'Image' })
+  assert.deepEqual(images.map((i) => i.props.src), [pic])
+  assert.deepEqual(panel.warnings, [])
+})
+
+test('closing an environment by hand sticks', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  await panel.toggle(fold('🏠 집'))
+  assert.equal(isOpen('🏠 집'), false)
+  assert.deepEqual((panel.persisted.plugin['focus.view'] as { env: unknown }).env, { local: false })
+})
+
+test('pinned bots are listed, the rest fold, and the buttons move a bot across', async () => {
+  const log = { opened: [] as string[], pins: [] as [string, boolean][] }
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments, log), locale: 'en' })
+  assert.equal(isOpen('Other bots 2'), false)
+  // Only the kept bot shows the filled yellow star; the others show the outline star button.
+  assert.equal(panel.findAll({ type: 'Text', text: '⭐' }).length, 1)
+  assert.equal(panel.findAll({ type: 'IconButton', label: 'Keep on top' }).length, 2) // the two rows of the open home section
+  await panel.press(panel.findAll({ type: 'ListItem', text: '⭐' })[0]!)
+  await panel.toggle(fold('Other bots 2'))
+  assert.ok(panel.find({ text: 'Star a bot to keep it listed outside this fold.' }))
+  // The fold lists 감사봇, then 유튜브봇.
+  await panel.press(panel.findAll({ type: 'IconButton', label: 'Keep on top' })[1]!)
+  assert.deepEqual(log.pins, [['bot-1', false], ['bot-3', true]])
+  assert.deepEqual(panel.errors, [])
+})
+
+test('a row tells its status by color only: no status word, a colored dot and title', async () => {
+  const done = { ...threeEnvironments.environments[0]!.active[1]!, id: 'w9', title: 'web · Dark mode tokens', status: 'done' as const }
+  const snapshot = { ...threeEnvironments, environments: [{ ...threeEnvironments.environments[0]!, active: [...threeEnvironments.environments[0]!.active, done] }] }
+  panel = await mount(panelModule, { host: hostWith(snapshot), locale: 'en' })
+  for (const word of ['Done', 'Needs you', 'Working']) assert.deepEqual(panel.findAll({ type: 'Text', text: word }), [], word)
+  const tone = (title: string) => panel!.find({ type: 'Text', text: title })?.props.tone
+  assert.equal(tone('web · Dark mode tokens'), 'success')
+  assert.equal(tone('api · Payment webhook retry'), 'warning')
+  assert.equal(tone('api · Fix login redirect'), undefined)
+})
+
+test('a working row spins; rows in other states do not', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  // Home is open: one working row (Fix login redirect) and one that needs you; the starred bot works too.
+  assert.equal(panel.findAll({ type: 'Text', text: /^[◐◓◑◒]$/ }).length, 2)
+})
+
+test('the row of the workspace Orca shows now is highlighted', async () => {
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, focused: 'w1' }), locale: 'en' })
+  const current = panel.findAll({ type: 'ListItem' }).filter((e) => e.props.current === true)
+  assert.equal(current.length, 1)
+  assert.match(current[0]!.text, /Fix login redirect/)
+  await panel.post('focus.changed', { ...threeEnvironments, focused: 'w2' })
+  const moved = panel.findAll({ type: 'ListItem' }).filter((e) => e.props.current === true)
+  assert.deepEqual(moved.map((e) => /Payment webhook/.test(e.text)), [true])
+})
+
+test('an unreachable environment says why when opened', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  await panel.toggle(fold('💻 맥북'))
+  assert.ok(panel.find({ text: /connection timed out/ }))
+})
+
+test('says so when there is nothing at all, and updates when the worker posts', async () => {
+  const empty: FocusSnapshot = { environments: [], bots: { pinned: [], folded: [] }, counts: { working: 0, input: 0, done: 0, seen: 0 }, foldDays: 3, focused: null, generatedAt: 1 }
+  panel = await mount(panelModule, { host: hostWith(empty), locale: 'en' })
+  assert.ok(panel.find({ type: 'EmptyState' }))
+  await panel.post('focus.changed', threeEnvironments)
+  assert.ok(panel.find({ text: 'api · Fix login redirect' }))
+})
