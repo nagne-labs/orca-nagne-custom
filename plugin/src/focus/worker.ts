@@ -31,7 +31,7 @@ import {
 } from './model'
 import { hostname } from 'node:os'
 import { DEFAULT_MASCOTS, mascotByName, parseMascots, type AvatarSource } from './avatar'
-import { selectorOf, type RemoteRead, type RemoteSource } from './remote'
+import { selectorOf, type PairedSource, type RemoteRead, type RemoteSource } from './remote'
 import '../protocol'
 
 function thisMachine(): string {
@@ -137,13 +137,6 @@ export function attentionRows(snapshot: FocusSnapshot): FocusItem[] {
 /** Number of shortcut slots declared in orca-plugin.json. */
 export const JUMP_BUTTONS = 3
 
-/** Both the panel and the shortcuts must use the same rules for opening in this window. */
-function workspaceIdHere(env: string, id: string): string | null {
-  if (env === LOCAL_ENV) return id
-  const selector = selectorOf(env, id)
-  return selector.startsWith('folder:') ? selector : null
-}
-
 /** A button's text: a mark for the status and a short title, e.g. `● server-task`. */
 export function jumpText(item: FocusItem): string {
   const mark = item.status === 'input' ? '!' : item.status === 'done' ? '✓' : '●'
@@ -192,6 +185,8 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   /** The workspace Orca shows now; undefined until Orca says. */
   let focused: string | null | undefined
   let remote: RemoteRead = NO_REMOTE
+  let listedPaired = new Set<string>()
+  let navigation = 0
   let remoteRead = false
   let remoteRunning: Promise<void> | null = null
   let running: Promise<FocusSnapshot> | null = null
@@ -249,7 +244,9 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
 
   async function localSources(): Promise<Source[]> {
     const [list, hidden] = await Promise.all([orca.host.call('workspace.list', { includeStatus: true }), hiddenProjects(orca)])
-    // Rows of a paired server are read by `remote`; skip them here if Orca ever lists them too.
+    // Prefer Orca's native open if this version actually lists a host-qualified paired id.
+    listedPaired = new Set(list.workspaces.filter((ws) => ws.hostId?.startsWith('runtime:') &&
+      ws.id.startsWith(`${ws.hostId}|`)).map((ws) => ws.id))
     const rows = (list.workspaces as WorkspaceRow[]).filter((ws) => !ws.hostId?.startsWith('runtime:') || !deps.remote)
 
     // Ask for agents only where something may be going on.
@@ -375,8 +372,20 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   const targets: (FocusItem | undefined)[] = []
   const lastJumps: (string | undefined)[] = []
 
+  /** Resolve from the worker's current inventory, never a path, host or tab supplied by the panel. */
+  function destination(item: FocusItem): string | PairedSource | null {
+    if (item.env === LOCAL_ENV) return item.id
+    const selector = selectorOf(item.env, item.id)
+    if (selector.startsWith('folder:')) return selector
+    const source = remote.sources.find((s) => s.env === item.env && s.ws.id === item.id)
+    if (!source?.worktreeId) return null
+    const qualified = `${source.ws.hostId}|${source.worktreeId}`
+    if (listedPaired.has(qualified)) return qualified
+    return deps.remote?.open ? source : null
+  }
+
   async function updateJumpButtons(next: FocusSnapshot, limit: number): Promise<void> {
-    const rows = attentionRows(next).filter((item) => workspaceIdHere(item.env, item.id) !== null).slice(0, limit)
+    const rows = attentionRows(next).filter((item) => destination(item) !== null).slice(0, limit)
     const names = new Map(next.environments.map((s) => [s.id, s.name]))
     await Promise.all(
       Array.from({ length: JUMP_BUTTONS }, async (_, n) => {
@@ -406,21 +415,29 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     )
   }
 
-  /**
-   * Shows a row's workspace in this Orca window, as clicking it in the sidebar does; false when it cannot.
-   * A row of this machine, and a folder workspace of a paired server (a bot's home), go to `workspace.open`:
-   * the paired one by its own `folder:<id>`, which `workspace.list` does not list but the window opens
-   * (checked on Orca 1.4.304, host API 1.10: a home-Mac bot opened in the company window). A worktree of a
-   * paired server cannot be opened in this window yet (`workspace.open` answers "no workspace has this id"),
-   * so it opens nothing and the panel says so; no other machine's window is touched. Pressing it still
-   * counts as having seen it, so a finished row there does not stay marked for good.
-   */
+  /** Panel and shortcut clicks share the same navigation and completion rules. */
   async function openRow(item: FocusItem): Promise<boolean> {
-    const workspaceId = workspaceIdHere(item.env, item.id)
-    if (workspaceId !== null) await orca.host.call('workspace.open', { workspaceId })
+    const request = ++navigation
+    const current = () => navigation === request
+    // A cached panel can be clickable before the worker finishes its first paired read.
+    if (!remoteRead && item.env !== LOCAL_ENV && !selectorOf(item.env, item.id).startsWith('folder:')) await readRemote()
+    const target = destination(item)
+    if (!current() || target === null) return false
+    if (typeof target === 'string') {
+      await orca.host.call('workspace.open', { workspaceId: target })
+    } else {
+      const settings = await readSettings(orca)
+      if (!settings.pairedEnvironments || !current()) return false
+      const opened = await deps.remote?.open?.(target, settings.orcaCli, current).catch((error) => {
+        if (current()) throw error
+        return false
+      })
+      if (!current() || !opened) return false
+    }
+    if (item.env !== LOCAL_ENV && current()) focused = item.id
     if (item.completion !== undefined) pendingSeen.set(item.id, item.completion)
     soon()
-    return workspaceId !== null
+    return true
   }
 
   async function go(item: FocusItem): Promise<string> {
@@ -544,6 +561,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
 
   return {
     dispose() {
+      navigation++
       clearInterval(heartbeat)
       if (timer) clearTimeout(timer)
       for (const s of subscriptions) s.dispose()
