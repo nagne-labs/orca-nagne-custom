@@ -12,6 +12,8 @@ export interface RemoteSource {
   read(cli?: string): Promise<RemoteRead>
   /** Asks Orca to show a workspace of a paired environment. */
   open(envId: string, selector: string, cli?: string): Promise<void>
+  /** Opens the Home chat of a bot of a paired server, in that server's Orca; false when the bot has no Home chat. */
+  openBot(envId: string, bot: string, cli?: string): Promise<boolean>
   /** Shows this plugin's Focus panel in Orca's right sidebar; opening it twice leaves it open. */
   showPanel(cli?: string): Promise<void>
 }
@@ -168,6 +170,14 @@ export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun =
         })
       )
       return { envs, sources }
+    },
+    async openBot(envId, bot, override) {
+      const cli = override?.trim() || defaultCli
+      const listed = (await run(cli, ['bot', 'chats', '--bot', bot, '--environment', envId])) as { chats?: { id: string; title?: string }[] }
+      const home = listed.chats?.find((c) => c.title === 'Home')
+      if (!home) return false
+      await run(cli, ['bot', 'chats', 'open', home.id, '--bot', bot, '--environment', envId, '--focus'])
+      return true
     },
     async showPanel(override) {
       await run(override?.trim() || defaultCli, ['plugin', 'open', PANEL_PLUGIN, '--panel', 'focus'])

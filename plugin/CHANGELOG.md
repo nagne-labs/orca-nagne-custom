@@ -2,6 +2,29 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.7.3
+
+### Changed: a bot row of a paired server opens the bot's Home chat
+
+- Symptom (owner, after the 0.7.2 note "이 항목은 🏠 집의 Orca 사이드바에서 열어 주세요"): "Bot 메인으로는 갈 수 있어야
+  하는데." Pressing a home-Mac bot (👑 Bob-bot, 비서, 감사봇, 유튜브봇, 야귀봇, X봇) should at least go to the
+  bot's main (Home) chat.
+- Investigated: the plugin API `workspace.list` returns only this Orca's own rows (logged on the company PC:
+  13 rows, all `local`), so `workspace.open` cannot open a paired server's bot folder, which the sidebar of
+  this window can. The CLI can list a paired server's bot chats (`orca bot chats --bot <name> --environment <id>`
+  works from this PC, and the Home chat is the one titled `Home`) and `orca bot chats open <id> --bot <name>
+  --environment <id> --focus` answered `ok` for a test chat (without `--focus`: `focused:false`).
+- Fix: `openBot()` in `src/focus/remote.ts` runs those two commands; `openRemoteBot()` in `src/focus/worker.ts`
+  uses it for a bot row of a paired server, in the panel (`focus.open`) and for the status bar buttons, and the
+  panel shows "<기기 이름>의 Orca에서 <봇> Home 채팅을 열었습니다. 이 화면에 보이지 않으면 사이드바의 봇 폴더에서 열어
+  주세요". The 0.7.2 note is now only for a folder workspace that is not a bot with a Home chat. Tests:
+  `remote.test.ts` (commands), `worker.test.ts` (bot row, folder row).
+- Limit, not verified: the CLI documents `--focus` as making the chat "the active tab in the host's Orca
+  window", the host being the paired computer (the home Mac), so the chat is opened and activated there; I could
+  not check from here whether this window follows it (that needs the owner's window), which is why the message
+  says "if it is not shown here, open it from the sidebar's bot folder". Run with `--focus` only after the
+  test above; I did not run `--focus` against the home Mac.
+
 ## 0.7.2
 
 ### Fixed: pressing a bot folder of a paired server gave an error

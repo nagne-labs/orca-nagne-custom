@@ -166,6 +166,8 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   let snapshot: FocusSnapshot | null = null
   /** Row id -> environment, for `focus.open`. */
   let envOf = new Map<string, string>()
+  /** Ids of the rows that are bots, for `focus.open`. */
+  let botIds = new Set<string>()
   let previousDone = new Set<string>()
   let previousBusy = new Set<string>()
   let seen: SeenMemory = {}
@@ -301,6 +303,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     }
     const items = allItems(next)
     envOf = new Map(items.map((item) => [item.id, item.env]))
+    botIds = new Set(items.filter((i) => i.bot).map((i) => i.id))
     previousDone = new Set(items.filter((i) => i.status === 'done').map((i) => i.id))
     await orca.storage.set(STATE_KEY, { seen, done: [...previousDone], busy: [...previousBusy], finished })
     return next
@@ -350,6 +353,8 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   /** Shows a workspace in Orca: here with `workspace.open`, on a paired server through the CLI. */
   async function go(item: FocusItem): Promise<string> {
     finished = acknowledge(finished, item.id)
+    const opened = await openRemoteBot(item.env, item.id, item.name)
+    if (opened) return opened
     const hint = folderHint(item.env, item.id)
     if (hint) return hint
     if (item.env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: item.id })
@@ -417,17 +422,37 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     for (const id of [previous, next]) if (id) finished = acknowledge(finished, id)
   }
 
-  /** The sentence for a folder workspace (a bot's home, say) of a paired server: Orca's CLI cannot open it. */
+  /** What to say when a row of a paired server cannot be shown in this window. */
   function folderHint(env: string, id: string): string | null {
     if (env === LOCAL_ENV || !selectorOf(env, id).startsWith('folder:')) return null
     const name = snapshot?.environments.find((s) => s.id === env)?.name ?? env
     return `이 항목은 ${name}의 Orca 사이드바에서 열어 주세요 (폴더 워크스페이스는 다른 기기에서 열 수 없습니다)`
   }
 
+  /**
+   * A bot of a paired server: its Home chat is opened and made the active tab in that server's own Orca
+   * window (`orca bot chats open --focus`, which the CLI documents as the host's window). Returns the
+   * sentence to show, or null when the row is not such a bot or has no Home chat.
+   */
+  async function openRemoteBot(env: string, id: string, name: string): Promise<string | null> {
+    if (env === LOCAL_ENV || !botIds.has(id) || !deps.remote) return null
+    const where = snapshot?.environments.find((s) => s.id === env)?.name ?? env
+    try {
+      if (!(await deps.remote.openBot(env, name, (await readSettings(orca)).orcaCli))) return null
+    } catch (error) {
+      orca.log(`focus: bot chat not opened: ${String(error)}`)
+      return null
+    }
+    return `${where}의 Orca에서 ${name} Home 채팅을 열었습니다. 이 화면에 보이지 않으면 사이드바의 봇 폴더에서 열어 주세요`
+  }
+
   orca.panels.handle('focus.open', async ({ id }) => {
     await load()
     finished = acknowledge(finished, id)
     const env = envOf.get(id) ?? LOCAL_ENV
+    const item = snapshot ? allItems(snapshot).find((i) => i.id === id) : undefined
+    const opened = item ? await openRemoteBot(env, id, item.name) : null
+    if (opened) return { opened: true, hint: opened }
     const hint = folderHint(env, id)
     if (hint) return { opened: false, hint }
     if (env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: id })
