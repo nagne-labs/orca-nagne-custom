@@ -436,3 +436,26 @@ test('two agents working in one workspace are two jobs, each listed', async () =
   const tooltip = (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip
   assert.match(tooltip, /Fix login \(2개\)/)
 })
+
+test('status bar buttons go straight to the most urgent workspaces, and hide when there are none', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  await fresh()
+  const updates = () => host.callsOf('statusBar.update') as unknown as { id: string; text?: string; visible?: boolean }[]
+  const last = (id: string) => updates().filter((u) => u.id === id).at(-1)
+  assert.equal(last('focus-1')?.text, '● Fix login')
+  assert.equal(last('focus-1')?.visible, true)
+  assert.equal(last('focus-2')?.visible, false)
+
+  await worker!.command('focus.go1')
+  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: 'ws-1' })
+  assert.equal(await worker!.command('focus.go2'), 'nothing to go to')
+
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('inactive', false)))
+  await fresh()
+  assert.equal(last('focus-1')?.text, '✓ Fix login')
+  await focus('ws-1')
+  await fresh()
+  assert.equal(last('focus-1')?.visible, false)
+})

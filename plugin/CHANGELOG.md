@@ -2,6 +2,27 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.7.0
+
+### New: status bar buttons that go straight to a workspace
+
+- Question (owner): "하단 작업중의 task로 바로 갈 수는 없네?" Until now the bottom button only brought the
+  panel back (`focus.show`); going to a task took a second press in the panel.
+- Orca's status bar items have no menu or sub-items, so a list under one button is not possible. The
+  official way is more items: `orca-plugin.json` declares three extra items (`focus-1` to `focus-3`)
+  and the commands `focus.go1` to `focus.go3`. `updateJumpButtons()` in `src/focus/worker.ts` fills them
+  with the most urgent rows in the tooltip's order (waiting, finished and not opened, working) as
+  `● server-task` (`!` waiting, `✓` finished, `●` working; name cut to 14 letters, full title in the
+  tooltip) and hides the unused ones with `statusBar.update visible:false`; pressing one runs
+  `go()`: `workspace.open` here, or the Orca CLI `worktree activate` for a paired server's workspace
+  (same path as a row in the panel), and counts as opening it.
+- Known limits: three buttons at most; the buttons change as rows come and go, so the one under
+  your mouse can change; they sit on the right of the bar. Not pressed for real here (needs the owner's
+  window). The manifest now has more items and commands, so Orca asks for a new approval; the access is
+  unchanged.
+- Tests: `worker.test.ts` (buttons shown, hidden, `focus.go1` opens the workspace, `focus.go2` with
+  nothing to go to).
+
 ## 0.6.3
 
 ### Fixed: two jobs under one project showed as one

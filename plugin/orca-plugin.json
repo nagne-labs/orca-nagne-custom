@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "description": "Personal Orca customizations. First one: a Focus panel with one section per environment (this Mac and paired Orca servers) where live and recent workspaces are listed, work quiet for days folds away, starred workspaces and bots stay on top, and bots show their pictures.",
   "license": "MIT",
   "engines": {
@@ -43,12 +43,48 @@
         "tone": "neutral",
         "tooltip": "Focus: workspaces that need you",
         "command": "focus.show"
+      },
+      {
+        "id": "focus-1",
+        "text": "…",
+        "icon": "activity",
+        "tone": "neutral",
+        "tooltip": "Focus: go to this workspace",
+        "command": "focus.go1"
+      },
+      {
+        "id": "focus-2",
+        "text": "…",
+        "icon": "activity",
+        "tone": "neutral",
+        "tooltip": "Focus: go to this workspace",
+        "command": "focus.go2"
+      },
+      {
+        "id": "focus-3",
+        "text": "…",
+        "icon": "activity",
+        "tone": "neutral",
+        "tooltip": "Focus: go to this workspace",
+        "command": "focus.go3"
       }
     ],
     "commands": [
       {
         "id": "focus.show",
         "title": "Focus: show the panel"
+      },
+      {
+        "id": "focus.go1",
+        "title": "Focus: go to workspace 1 of the status bar"
+      },
+      {
+        "id": "focus.go2",
+        "title": "Focus: go to workspace 2 of the status bar"
+      },
+      {
+        "id": "focus.go3",
+        "title": "Focus: go to workspace 3 of the status bar"
       }
     ],
     "settings": [

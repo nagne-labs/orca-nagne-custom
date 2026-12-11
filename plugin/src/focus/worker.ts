@@ -115,12 +115,27 @@ export function ago(since: number, now: number): string {
  * started), at most 12, then `• 외 N개`; `확인할 것 없음` when there is nothing. The bullet keeps the
  * entries apart if Orca shows the tooltip on one line.
  */
-export function tooltipText(snapshot: FocusSnapshot, now: number): string {
-  const names = new Map(snapshot.environments.map((s) => [s.id, s.name]))
+/** The rows that need a look, in the tooltip's order: waiting, finished and not opened, then working. */
+export function attentionRows(snapshot: FocusSnapshot): FocusItem[] {
   const order = ['input', 'done', 'working']
-  const rows = watchedItems(snapshot)
+  return watchedItems(snapshot)
     .filter((i) => order.includes(i.status))
     .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.since - a.since)
+}
+
+/** How many workspaces get a status bar button of their own. */
+export const JUMP_BUTTONS = 3
+
+/** A button's text: a mark for the status and a short title, e.g. `● server-task`. */
+export function jumpText(item: FocusItem): string {
+  const mark = item.status === 'input' ? '!' : item.status === 'done' ? '✓' : '●'
+  const title = [...(item.name || item.title)]
+  return `${mark} ${title.length > 14 ? `${title.slice(0, 13).join('')}…` : title.join('')}`
+}
+
+export function tooltipText(snapshot: FocusSnapshot, now: number): string {
+  const names = new Map(snapshot.environments.map((s) => [s.id, s.name]))
+  const rows = attentionRows(snapshot)
   const lines = rows.slice(0, TOOLTIP_ROWS).map((i) => {
     const where = i.bot ? '봇' : (names.get(i.env) ?? i.env)
     return `• ${where} · ${i.title}${i.jobs.length > 1 ? ` (${i.jobs.length}개)` : ''}${i.since > 0 ? ` · ${ago(i.since, now)}` : ''}`
@@ -293,6 +308,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     snapshot = next
     if (!changed) return
     orca.panels.post('focus.changed', next)
+    await updateJumpButtons(next)
     const bar = statusBarText(next.counts, tooltipText(next, Date.now()))
     const shown = JSON.stringify(bar)
     if (shown === lastBar) return
@@ -301,6 +317,44 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       lastBar = ''
     })
   }
+
+  /** The workspaces the status bar buttons go to, most urgent first. */
+  let targets: FocusItem[] = []
+  let lastJumps = ''
+
+  async function updateJumpButtons(next: FocusSnapshot): Promise<void> {
+    targets = attentionRows(next).slice(0, JUMP_BUTTONS)
+    const shown = JSON.stringify(targets.map((t) => [t.id, t.status, t.title]))
+    if (shown === lastJumps) return
+    lastJumps = shown
+    await Promise.all(
+      Array.from({ length: JUMP_BUTTONS }, (_, n) => {
+        const t = targets[n]
+        const id = `${STATUS_BAR_ID}-${n + 1}`
+        return orca.host
+          .call('statusBar.update', t ? { id, text: jumpText(t), tone: t.status === 'input' ? 'warning' : t.status === 'done' ? 'success' : 'accent', tooltip: `${t.title} — press to go there`, visible: true } : { id, visible: false })
+          .catch(() => {
+            lastJumps = ''
+          })
+      })
+    )
+  }
+
+  /** Shows a workspace in Orca: here with `workspace.open`, on a paired server through the CLI. */
+  async function go(item: FocusItem): Promise<string> {
+    finished = acknowledge(finished, item.id)
+    if (item.env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: item.id })
+    else if (deps.remote) await deps.remote.open(item.env, selectorOf(item.env, item.id), (await readSettings(orca)).orcaCli)
+    else return 'not available here'
+    soon()
+    return item.title
+  }
+  const goCommands = Array.from({ length: JUMP_BUTTONS }, (_, n) =>
+    orca.commands.register(`focus.go${n + 1}`, async () => {
+      const item = targets[n]
+      return item ? go(item) : 'nothing to go to'
+    })
+  )
 
   /** One refresh at a time; a request during one runs once more after it. */
   function refresh(): Promise<FocusSnapshot> {
@@ -379,6 +433,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
 
   const subscriptions = [
     showCommand,
+    ...goCommands,
     orca.events.on('agent.status.changed', soon),
     orca.events.on('workspace.changed', async ({ context }) => {
       try {
