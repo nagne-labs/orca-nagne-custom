@@ -41,6 +41,8 @@ export type Source = {
   agents: readonly AgentRow[]
   /** The workspace is an Orca bot's home. */
   bot: boolean
+  /** `agents` is Orca's answer for this workspace, not a failed or skipped read. */
+  agentsKnown?: boolean
   /** Its project is hidden in Orca's own sidebar. */
   hidden?: boolean
   /** A bot's picture as a data URL, as Orca's sidebar shows it; null when unknown. */
@@ -60,6 +62,8 @@ export type LiveStatus = 'working' | 'input' | 'done' | 'seen'
 /** idle: nothing is going on; these rows fold away. */
 export type FocusStatus = LiveStatus | 'idle'
 
+export type Job = { agent: string | null; summary: string | null; state: 'working' | 'blocked' | 'waiting'; since: number }
+
 export type FocusItem = {
   id: string
   env: string
@@ -71,6 +75,8 @@ export type FocusItem = {
   agent: string | null
   /** The agent's task or tab title, else null. */
   summary: string | null
+  /** Every agent of the workspace that works or waits, most urgent first; two jobs in one workspace are two entries. */
+  jobs: Job[]
   /** When the current status began, or the last activity of an idle row (ms). */
   since: number
   bot: boolean
@@ -82,6 +88,8 @@ export type FocusItem = {
 export type EnvSection = {
   id: string
   name: string
+  /** Orca's own name of a paired environment; an `Environment names` line may use it instead of the id. */
+  orcaName?: string
   /** This Orca's own machine. */
   here: boolean
   error: string | null
@@ -89,11 +97,9 @@ export type EnvSection = {
   pinned: FocusItem[]
   /** Rows that need a look, most urgent first. */
   active: FocusItem[]
-  /** Quiet rows newer than the fold age, most recent first; listed under the live rows. */
-  recent: FocusItem[]
-  /** Quiet rows at least the fold age old, most recent first; they sit in a fold. */
+  /** Every quiet row (no agent working, waiting or finished-unseen: a shell left open, a recent `active`), most recent first; they all sit in the fold. */
   older: FocusItem[]
-  /** Older rows past the row cap, only counted. */
+  /** Quiet rows past the row cap, only counted. */
   olderHidden: number
 }
 
@@ -109,8 +115,6 @@ export type FocusSnapshot = {
   bots: BotSection
   /** Environment rows and pinned bots. Folded bots are left out on purpose. */
   counts: Record<LiveStatus, number>
-  /** Quiet rows at least this many days old are folded; the fold's title says it. */
-  foldDays: number
   /** The workspace Orca shows now on this machine, for the highlight; null when none or unknown. */
   focused: string | null
   generatedAt: number
@@ -125,14 +129,13 @@ export type FinishedMemory = Record<string, number>
 export type ViewOptions = {
   /** How long a done row stays after you opened it, in minutes. */
   seenLingerMinutes: number
-  /** Quiet rows at least this many days old fold away; 0 folds every quiet row. */
-  foldDays: number
   labels: readonly EnvLabel[]
+  /** What this machine's section is called when no label names it; see `localName`. */
+  localName?: string
 }
 
 /** Folded quiet rows listed per environment before the rest is only counted. */
 export const IDLE_ROW_CAP = 30
-const DAY_MS = 86_400_000
 
 /** Orca bots and other workspaces that belong to no project. */
 export function isBotWorkspace(ws: Pick<WorkspaceRow, 'projectId' | 'path'>): boolean {
@@ -141,12 +144,24 @@ export function isBotWorkspace(ws: Pick<WorkspaceRow, 'projectId' | 'path'>): bo
 }
 
 /** The workspace's own status, before seen-memory: null means "nothing going on". */
-export function liveStatus(ws: WorkspaceRow, agents: readonly AgentRow[] = []): Exclude<LiveStatus, 'seen'> | null {
-  const state = ws.status?.state
-  if (state === 'permission' || agents.some((a) => a.state === 'blocked' || a.state === 'waiting')) {
+export function liveStatus(
+  ws: WorkspaceRow,
+  agents: readonly AgentRow[] = [],
+  /** `agents` is Orca's real answer (an empty list means no agent), not a failed read. */
+  agentsKnown = false
+): Exclude<LiveStatus, 'seen'> | null {
+  // Orca's own `working` / `permission` can outlive the agent: after its terminal is closed, or the
+  // agent was left with `exit`, no event clears it. With no live terminal, or an answered agent list
+  // without a live agent in it, the state is stale and the workspace is quiet (done if unread).
+  const noTerminal = ws.status?.terminalCount === 0
+  const liveAgent = agents.some((a) => a.state === 'working' || a.state === 'blocked' || a.state === 'waiting')
+  const stale = noTerminal || (agentsKnown && !liveAgent)
+  const state = stale && (ws.status?.state === 'working' || ws.status?.state === 'permission') ? undefined : ws.status?.state
+  const rows = noTerminal ? [] : agents
+  if (state === 'permission' || rows.some((a) => a.state === 'blocked' || a.state === 'waiting')) {
     return 'input'
   }
-  if (state === 'working' || agents.some((a) => a.state === 'working')) return 'working'
+  if (state === 'working' || rows.some((a) => a.state === 'working')) return 'working'
   if (ws.status?.unread) return 'done'
   return null
 }
@@ -218,6 +233,29 @@ export function advanceSeen(
   return next
 }
 
+/** Letters and digits only, lower case: `👑 Bob-bot` and `bob bot` compare equal. */
+export function plainName(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+/** Whether a line under a row only says the row's own name again (an emoji or punctuation apart). */
+export function repeatsName(line: string | null | undefined, ...names: (string | null | undefined)[]): boolean {
+  const text = plainName(line ?? '')
+  if (!text) return false
+  return names.some((name) => {
+    const other = plainName(name ?? '')
+    return other !== '' && (text === other || text.includes(other) || other.includes(text))
+  })
+}
+
+/** The agents of a workspace that work or wait, most urgent first. */
+export function jobsOf(agents: readonly AgentRow[]): Job[] {
+  return agents
+    .filter((a): a is AgentRow & { state: Job['state'] } => a.state === 'working' || a.state === 'blocked' || a.state === 'waiting')
+    .sort((a, b) => rank(a.state) - rank(b.state) || b.stateStartedAt - a.stateStartedAt)
+    .map((a) => ({ agent: a.agent, summary: a.task?.title?.trim() || a.title?.trim() || null, state: a.state, since: a.stateStartedAt }))
+}
+
 /** A short line for the row: the agent's task, else its tab title. */
 export function summaryOf(agents: readonly AgentRow[]): { agent: string | null; summary: string | null; since: number | null } {
   const ordered = [...agents].sort((a, b) => rank(a.state) - rank(b.state) || b.stateStartedAt - a.stateStartedAt)
@@ -248,14 +286,46 @@ export function parseEnvLabels(text: string): EnvLabel[] {
   return labels
 }
 
+/**
+ * Writes one environment's name into the `Environment names` text: every line keyed by one of
+ * `keys` (its id, or Orca's name for it) is replaced by a single `key = label` line in the place of
+ * the first one, other lines and comments stay, and an empty label just removes them.
+ */
+export function setEnvLabel(text: string, keys: readonly string[], label: string): string {
+  const wanted = new Set(keys.map((k) => k.toLowerCase()))
+  const lines = text === '' ? [] : text.split(/\r?\n/)
+  const out: string[] = []
+  let at = -1
+  for (const raw of lines) {
+    const line = raw.trim()
+    const eq = line.indexOf('=')
+    const key = !line.startsWith('#') && eq > 0 ? line.slice(0, eq).trim().toLowerCase() : null
+    if (key !== null && wanted.has(key)) {
+      if (at === -1) at = out.length
+      continue
+    }
+    out.push(raw)
+  }
+  const name = label.trim()
+  if (name) out.splice(at === -1 ? out.length : at, 0, `${keys[0]} = ${name}`)
+  return out.join('\n')
+}
+
 function labelIndex(env: Pick<EnvMeta, 'id' | 'name'>, labels: readonly EnvLabel[]): number {
   return labels.findIndex((l) => l.key === env.id.toLowerCase() || l.key === env.name.toLowerCase())
 }
 
-export function envName(env: Pick<EnvMeta, 'id' | 'name'>, labels: readonly EnvLabel[]): string {
+/** The default name of this machine's section: `This Mac`, `This PC` or `This computer`, with the computer name when known. */
+export function localName(platform: string, host?: string): string {
+  const base = platform === 'darwin' ? 'This Mac' : platform === 'win32' ? 'This PC' : 'This computer'
+  const name = host?.trim()
+  return name ? `${base} (${name})` : base
+}
+
+export function envName(env: Pick<EnvMeta, 'id' | 'name'>, labels: readonly EnvLabel[], local = 'This computer'): string {
   const i = labelIndex(env, labels)
   if (i !== -1) return labels[i]!.label
-  return env.id === LOCAL_ENV ? 'This Mac' : env.name
+  return env.id === LOCAL_ENV ? local : env.name
 }
 
 /** `project · workspace`; one of them alone when the workspace is just the project's main checkout. */
@@ -286,6 +356,7 @@ function toItem(source: Source, status: FocusStatus, pinned: boolean, now: numbe
     status,
     agent: info.agent,
     summary: info.summary,
+    jobs: live ? jobsOf(source.agents) : [],
     since: live ? (info.since ?? (lastActivity || now)) : (status === 'done' && finishedAt) || lastActivity || (status === 'idle' ? 0 : now),
     bot: source.bot,
     pinned,
@@ -318,18 +389,17 @@ export function buildSnapshot(input: {
   const { envs, sources, live, seen, options, now } = input
   const finished = input.finished ?? {}
   const pins = new Set(input.pins)
-  const foldMs = Math.max(0, options.foldDays) * DAY_MS
 
   const sections = new Map<string, EnvSection>()
   for (const env of envs) {
     sections.set(env.id, {
       id: env.id,
-      name: envName(env, options.labels),
+      name: envName(env, options.labels, options.localName),
+      ...(env.id === LOCAL_ENV ? {} : { orcaName: env.name }),
       here: env.id === LOCAL_ENV,
       error: env.error,
       pinned: [],
       active: [],
-      recent: [],
       older: [],
       olderHidden: 0
     })
@@ -355,13 +425,12 @@ export function buildSnapshot(input: {
     }
     if (source.hidden) continue
     const item = toItem(source, status, false, now)
-    ;(now - item.since < foldMs ? section.recent : section.older).push(item)
+    section.older.push(item)
   }
 
   for (const section of sections.values()) {
     section.pinned.sort(byUrgency)
     section.active.sort(byUrgency)
-    section.recent.sort(byUrgency)
     section.older.sort(byUrgency)
     if (section.older.length > IDLE_ROW_CAP) {
       section.olderHidden = section.older.length - IDLE_ROW_CAP
@@ -384,7 +453,6 @@ export function buildSnapshot(input: {
     environments,
     bots,
     counts: countStatuses([...environments.flatMap((s) => [...s.pinned, ...s.active]), ...bots.pinned]),
-    foldDays: Math.max(0, options.foldDays),
     focused: input.focused ?? null,
     generatedAt: now
   }
@@ -398,7 +466,7 @@ export function countStatuses(items: readonly FocusItem[]): Record<LiveStatus, n
 
 /** Every row the snapshot lists, folded ones included. */
 export function allItems(snapshot: FocusSnapshot): FocusItem[] {
-  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active, ...s.recent, ...s.older]), ...snapshot.bots.pinned, ...snapshot.bots.folded]
+  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active, ...s.older]), ...snapshot.bots.pinned, ...snapshot.bots.folded]
 }
 
 /** Rows that count toward the status bar and notifications: environment rows and pinned bots. */

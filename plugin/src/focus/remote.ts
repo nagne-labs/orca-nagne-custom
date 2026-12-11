@@ -1,7 +1,8 @@
 // Paired Orca environments (the "회사" or "맥북" Orca this one is paired with). The plugin API's
 // `workspace.list` returns only this Orca's own workspaces (checked on Orca 1.4.304), so these are
 // read through the Orca CLI, which reaches a paired server with `--environment`. Drop this file
-// when `workspace.list` starts returning `runtime:` hosts.
+// when `workspace.list` starts returning `runtime:` hosts. (A paired server's folder workspace is opened
+// with `workspace.open` and its `folder:<id>`, not here: the CLI cannot activate folders.)
 import { execFile } from 'node:child_process'
 import type { AgentRow, EnvMeta, Source, WorkspaceRow } from './model'
 
@@ -9,10 +10,15 @@ export type RemoteRead = { envs: EnvMeta[]; sources: Source[] }
 
 export interface RemoteSource {
   /** Every paired environment with its workspaces; an unreachable one comes back with `error`. */
-  read(): Promise<RemoteRead>
-  /** Asks Orca to show a workspace of a paired environment. */
-  open(envId: string, selector: string): Promise<void>
+  read(cli?: string): Promise<RemoteRead>
+  /** Asks Orca to show a worktree of a paired environment (not a folder workspace: the CLI refuses those). */
+  open(envId: string, selector: string, cli?: string): Promise<void>
+  /** Shows this plugin's Focus panel in Orca's right sidebar; opening it twice leaves it open. */
+  showPanel(cli?: string): Promise<void>
 }
+
+/** The key Orca gives a plugin installed from a folder: publisher `local` + the manifest name. */
+export const PANEL_PLUGIN = 'local.nagne-custom'
 
 /** Row ids must be unique across environments, and say how to select the row there. */
 export function remoteId(envId: string, selector: string): string {
@@ -95,16 +101,24 @@ export function sourcesFromPs(envId: string, result: unknown): Source[] {
         lastActivityAt: row.lastActivityAt || null
       }
     }
-    sources.push({ env: envId, ws, agents: agentsOf(row), bot })
+    sources.push({ env: envId, ws, agents: agentsOf(row), agentsKnown: Array.isArray(row.agents), bot })
   }
   return sources
 }
 
-/** The CLI that ships inside the Orca this worker runs in; `orca` on PATH anywhere else. */
+/**
+ * The CLI that ships inside the Orca this worker runs in: `Contents/Resources/bin/orca` in the
+ * macOS app, `resources\\bin\\orca.exe` next to `Orca.exe` on Windows (the worker's `PATH` need not
+ * list it, and Node cannot start a `.cmd` without a shell). `orca` on PATH anywhere else.
+ */
 export function resolveCli(execPath: string = process.execPath, platform: string = process.platform): string {
   if (platform === 'darwin') {
     const at = execPath.indexOf('.app/Contents/')
     if (at !== -1) return `${execPath.slice(0, at)}.app/Contents/Resources/bin/orca`
+  }
+  if (platform === 'win32') {
+    const at = Math.max(execPath.lastIndexOf('\\'), execPath.lastIndexOf('/'))
+    if (at > 0 && /\.exe$/i.test(execPath)) return `${execPath.slice(0, at)}\\resources\\bin\\orca.exe`
   }
   return 'orca'
 }
@@ -113,36 +127,40 @@ const TIMEOUT_MS = 10_000
 const MAX_OUTPUT = 32 * 1024 * 1024
 
 function brief(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error)
+  const code = (error as { code?: unknown } | null)?.code
+  const text = (error instanceof Error ? error.message : String(error)) + (typeof code === 'string' ? ` (${code})` : '')
   const line = text.split('\n').find((l) => l.trim()) ?? 'failed'
   return line.length > 160 ? `${line.slice(0, 157)}...` : line
 }
 
-export function createCliRemote(cli: string = resolveCli()): RemoteSource {
-  function run(args: string[]): Promise<unknown> {
-    return new Promise((resolve, reject) => {
-      execFile(cli, [...args, '--json'], { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout) => {
-        let receipt: { ok?: boolean; result?: unknown; error?: { message?: string } } | null = null
-        try {
-          receipt = JSON.parse(stdout)
-        } catch {
-          receipt = null
-        }
-        if (receipt?.ok) return resolve(receipt.result)
-        reject(new Error(receipt?.error?.message || (error ? brief(error) : 'the Orca CLI printed no result')))
-      })
-    })
-  }
+export type CliRun = (cli: string, args: string[]) => Promise<unknown>
 
+/** Runs the Orca CLI with `--json` and no shell, asynchronously, with a timeout. */
+const runCli: CliRun = (cli, args) =>
+  new Promise((resolve, reject) => {
+    execFile(cli, [...args, '--json'], { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout) => {
+      let receipt: { ok?: boolean; result?: unknown; error?: { message?: string } } | null = null
+      try {
+        receipt = JSON.parse(stdout)
+      } catch {
+        receipt = null
+      }
+      if (receipt?.ok) return resolve(receipt.result)
+      reject(new Error(receipt?.error?.message || (error ? brief(error) : 'the Orca CLI printed no result')))
+    })
+  })
+
+export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun = runCli): RemoteSource {
   return {
-    async read() {
-      const listed = (await run(['environment', 'list'])) as { environments?: { id: string; name: string }[] }
+    async read(override) {
+      const cli = override?.trim() || defaultCli
+      const listed = (await run(cli, ['environment', 'list'])) as { environments?: { id: string; name: string }[] }
       const paired = listed.environments ?? []
       const sources: Source[] = []
       const envs = await Promise.all(
         paired.map(async (env): Promise<EnvMeta> => {
           try {
-            const result = await run(['worktree', 'ps', '--environment', env.id, '--limit', '500'])
+            const result = await run(cli, ['worktree', 'ps', '--environment', env.id, '--limit', '500'])
             sources.push(...sourcesFromPs(env.id, result))
             return { id: env.id, name: env.name, error: null }
           } catch (error) {
@@ -152,8 +170,11 @@ export function createCliRemote(cli: string = resolveCli()): RemoteSource {
       )
       return { envs, sources }
     },
-    async open(envId, selector) {
-      await run(['worktree', 'activate', '--environment', envId, '--worktree', selector])
+    async showPanel(override) {
+      await run(override?.trim() || defaultCli, ['plugin', 'open', PANEL_PLUGIN, '--panel', 'focus'])
+    },
+    async open(envId, selector, override) {
+      await run(override?.trim() || defaultCli, ['worktree', 'activate', '--environment', envId, '--worktree', selector])
     }
   }
 }

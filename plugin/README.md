@@ -21,8 +21,9 @@ is listed; everything quiet folds away.
   끝났는데 아직 열어보지 않음(초록 `Done`)인 워크스페이스.
 - **완료 표시**: 작업 중이던 에이전트가 멈추면 그 행이 초록 `Done`으로 바뀌고, 그 워크스페이스를
   열 때까지 남습니다. 패널에서 행을 누르거나 Orca에서 그 워크스페이스로 가면 지워집니다.
-- **비활성**: 3일이 안 된 조용한 워크스페이스는 작업 중인 행 아래에 흐리게 보이고, 3일 이상 된
-  것은 `Quiet 3d+ N` 접힘에 들어갑니다(기간은 설정에서 바꿈). 숨긴 프로젝트는 넣지 않습니다.
+- **비활성**: 위에는 에이전트가 일하는 중·기다림·끝났는데 아직 안 본 워크스페이스만 보입니다. 에이전트가
+  없거나 끝나 닫혔거나 빈 셸 터미널만 남은 워크스페이스는 '최근 활동'이 몇 분 전이어도 바로 `비활성 N`
+  접힘으로 내려갑니다(기간 설정은 없어졌습니다). 숨긴 프로젝트는 넣지 않습니다.
 - **지금 연 워크스페이스**: Orca에서 지금 보고 있는 워크스페이스의 행은 바탕색으로 강조됩니다.
 - **별(고정)**: 모든 행 오른쪽에 별이 있고, 켜면 노란 ⭐로 바뀝니다. 별을 켠 워크스페이스는 조용해도 그 환경 맨 위에
   항상 보이고, 별을 켠 봇은 봇 접힘 밖에 보입니다. 자주 여는 프로젝트에 켜 두면 됩니다.
@@ -31,14 +32,15 @@ is listed; everything quiet folds away.
 - **행 이름**: `프로젝트 · 워크스페이스`로 적어 `main`이 여러 개여도 구분됩니다.
 - **알림**: 하단 상태 표시줄의 `Focus` 아이콘 색으로 알립니다. 입력 필요는 주황, 완료 미확인은
   초록, 작업 중은 강조색입니다. 데스크톱 알림은 설정에서 켤 수 있습니다(기본 꺼짐).
-- **환경 이름**: 설정 → Environment names에 `local = 🏠 집`, `orca-Work = 🏢 회사`처럼 한 줄씩
-  적습니다. `local`은 이 컴퓨터이고, 적은 순서대로 나옵니다.
+- **환경 이름**: 구역 머리 옆 연필 버튼을 눌러 바로 고칩니다(Enter 저장, 비우면 기본 이름). 같은 값이
+  설정 → Environment names에 `local = 🏠 집`, `orca-Work = 🏢 회사`처럼 한 줄씩 저장되므로 설정 화면에서
+  고쳐도 됩니다. `local`은 이 컴퓨터이고, 적은 순서대로 나옵니다.
 - **한계**: 페어링한 서버는 플러그인 API에 나오지 않아 Orca CLI로 1분마다 읽습니다. 그래서 이
   Mac보다 최대 1분 늦고, 그쪽 완료 표시는 패널에서 행을 눌러야 지워집니다.
 
 ## Focus panel
 
-- **One section per environment.** This Mac is one; each paired Orca server is another. A section
+- **One section per environment.** This machine (`This PC (name)`, `This Mac (name)`, or the name you give it) is one; each paired Orca server is another. A section
   with live work is open, a quiet one is closed, and a section you open or close by hand stays
   that way.
 - **Live rows are listed.** A workspace shows while an agent in it is working (accent dot), waits
@@ -46,17 +48,19 @@ is listed; everything quiet folds away.
 - **Finished work stays green until you open it.** When an agent that was working stops, its row
   turns `Done`. It clears when you press the row, when you go to that workspace in Orca, or when
   the agent starts again. `Keep a finished row after opening it` lets it linger as `Seen`.
-- **Old quiet rows fold.** Quiet workspaces newer than 3 days are listed, dimmed, under the live
-  ones; older ones sit in a `Quiet 3d+ N` fold (the age is a setting). Quiet workspaces of projects
-  hidden in Orca's sidebar are left out.
+- **Only live work is listed.** On top: an agent working, waiting for you, or finished and not
+  opened yet (and starred rows). Every other workspace, however recent its last activity (no agent,
+  an agent that ended, only an empty shell terminal left open), is in the `Quiet N` fold at once. There is no
+  age setting any more. Quiet workspaces of projects hidden in Orca's sidebar are left out.
 - **The workspace Orca shows now is highlighted** in the list.
 - **Stars keep rows on top.** Every row has an outline star; a kept row shows a yellow ⭐. A starred workspace is always listed at the top
   of its section, quiet or not; a starred bot is listed outside the bot fold. Starred rows count
   toward the status bar like live ones.
-- **Bots fold, with their pictures.** `Bots N` holds every bot that is not starred. A bot whose
-  `bot.json` names one of Orca's mascots shows it, small, before its name, as Orca's left sidebar
-  does (see Install for the one-time copy); bots on a paired server have no picture, since their
-  `bot.json` is on that machine. Folded bots do not count toward the status bar.
+- **Bots fold, with their pictures.** `Bots N` holds every bot that is not starred. A bot on this
+  machine whose `bot.json` names one of Orca's mascots shows it before its name. A bot of a paired server
+  cannot be read from here, so its picture comes from the `Bot mascots` setting (`bot name = H1`, the
+  six default lines are the owner's bots); a bot with no line shows its initial. The 20 mascot files are
+  in `assets/mascots` (MIT, from stablyai/orca; see its LICENSE). Folded bots do not count toward the status bar.
 - **Rows read `project · workspace`**, so several `main` checkouts are told apart. Each row has
   its status, the agent's task or tab title, and its age. Press a row to open the workspace.
 - **Notifies** through the status bar item `Focus`: warning color when an agent needs you, success
@@ -67,9 +71,10 @@ is listed; everything quiet folds away.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Environment names | empty | One per line, `environment = name`, in the order to list them. `local` is this machine; a paired server goes by its id or name (`orca environment list`). |
+| Environment names | empty | One per line, `environment = name`, in the order to list them. `local` is this machine; a paired server goes by its id or name (`orca environment list`). The pencil button beside a section's title edits the same text. |
 | Include paired Orca servers | on | Reads each paired server once a minute. Off: only this machine. |
-| Fold quiet workspaces after this many days | 3 | Newer quiet workspaces are listed; older ones fold. 0 folds every quiet workspace. |
+| Bot mascots | six default lines | One per line: `bot name = code` (a letter and a digit such as `H1`; `assets/mascots`). For bots of paired servers, whose `bot.json` cannot be read; no line: initial. |
+| Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
 | Keep a finished row after opening it (minutes) | 0 | How long a done row lingers (as `Seen`) after you open it. |
 | Desktop notification when an agent finishes | off | Also show an Orca desktop notification when a row turns done. |
 
@@ -81,22 +86,38 @@ orca-Work = 🏢 회사
 orca-Laptop = 💻 맥북
 ```
 
+### Status bar and shortcut
+
+The status bar item shows `Focus ● 작업 N · 기다림 M · 완료 K` over all environments and brings the
+panel back when pressed. The same action is the command `Focus: show the panel` (`focus.show`),
+with no key assigned. To give it one, add a line like this to `keybindings.json` (the key is left
+for you to choose; the `plugin:<key>/<command>` name is read from Orca's code, not documented):
+
+```json
+"plugin:local.nagne-custom/focus.show": ["<your key chord>"]
+```
+
 ### Known limits
+
+Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
 
 - **Paired servers are read through the Orca CLI.** The plugin API's `workspace.list` returns
   only this Orca's own workspaces (checked on Orca 1.4.304), so the worker runs
   `orca worktree ps --environment <id> --json` once a minute per paired server
-  (`src/focus/remote.ts`). This Mac updates on Orca's events; a paired server can be a minute
-  behind, and work that starts and stops between two reads is missed. The CLI is found inside the
-  Orca app on macOS; elsewhere `orca` must be on the worker's `PATH` (not verified on Windows or
-  Linux).
+  (`src/focus/remote.ts`). This machine updates on Orca's events and the paired servers are read once a
+  minute (the only timer; closing a terminal sends no event, so that read also refreshes this machine); a
+  paired server can be a minute behind, and work that starts and stops between two reads is missed. The CLI is found inside the
+  Orca app on macOS and next to `Orca.exe` on Windows (`resources\bin\orca.exe`; Node cannot
+  start the `orca.cmd` wrapper without a shell). Elsewhere `orca` must be on the worker's `PATH`, or
+  set `Orca CLI path`. Verified on Windows 11 with Orca 1.4.x; Linux is not verified.
 - **Back after opening a bot from the panel skips a step.** Orca's `workspace.open` shows a folder
   workspace (every bot is one) without adding it to the back/forward history, unlike a click in its
   sidebar, so Back from the bot goes one place further back than the screen you came from (read
   from Orca 1.4.304's code). The CLI cannot open folder workspaces either, so the plugin cannot
   work around it; it needs a fix in Orca.
-- **Opening a row on a paired server** runs `orca worktree activate --environment <id>`. A folder
-  workspace there cannot be opened this way, and the panel says so.
+- **Opening a row on a paired server**: a worktree runs `orca worktree activate --environment <id>`; a
+  folder workspace (a bot's home) goes to `workspace.open` with its `folder:<id>`, which opens it in this
+  window as the sidebar does (the CLI cannot activate folders).
 - **A `Done` mark on a paired server** clears when you press its row or its agent starts again.
   Orca reports the focused workspace only for this machine.
 - **A stop is noticed only while Orca runs.** The mark is set when the worker sees a busy
@@ -121,15 +142,6 @@ From a local clone (the plugin is the `plugin/` subfolder, not the repository ro
 git clone https://github.com/ggleebwg-stack/orca-nagne-custom
 orca plugin install "$PWD/orca-nagne-custom/plugin"                  # prints the approval command
 orca plugin install "$PWD/orca-nagne-custom/plugin" --approve <fingerprint printed above>
-```
-
-Bot pictures are Orca's own mascots, which this repository does not carry. After installing, and
-again after each Orca update, copy them from the Orca on this Mac and reinstall (macOS only; it
-uses `sips`):
-
-```sh
-node plugin/scripts/mascots.mjs                 # writes plugin/assets/mascots/*.png (gitignored)
-orca plugin update local.nagne-custom
 ```
 
 Open the panel: the `Focus` icon (activity) in the right sidebar, or
@@ -175,7 +187,7 @@ src/focus/              the Focus panel
   worker.ts             reads Orca, keeps state, posts to the panel, colors the status bar
   panel.tsx             the components panel
   panel.check.ts        scenarios for `orca plugin check`
-scripts/mascots.mjs     copies Orca's bot mascots into assets/mascots (not committed)
+assets/mascots/        Orca's bot mascots, 20 .webp files and their MIT LICENSE
 ```
 
 To add another customization, add `src/<feature>/`, register it in `src/worker.ts`, and add its

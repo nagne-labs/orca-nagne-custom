@@ -9,6 +9,10 @@ declare module 'node:child_process' {
   ): unknown
 }
 
+declare module 'node:os' {
+  export function hostname(): string
+}
+
 declare module 'node:fs/promises' {
   export function readFile(path: string, encoding: 'utf8'): Promise<string>
 }
