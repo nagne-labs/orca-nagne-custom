@@ -57,6 +57,7 @@ type Stored = { seen: SeenMemory; done: string[]; busy?: string[]; finished?: Fi
 
 type Settings = {
   seenLingerMinutes: number
+  statusBarShortcuts: number
   environments: string
   pairedEnvironments: boolean
   notifyOnDone: boolean
@@ -73,6 +74,7 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
   const all = await orca.settings.get()
   return {
     seenLingerMinutes: count(all.seenLingerMinutes, 0),
+    statusBarShortcuts: Math.min(JUMP_BUTTONS, Math.floor(count(all.statusBarShortcuts, JUMP_BUTTONS))),
     environments: typeof all.environments === 'string' ? all.environments : '',
     pairedEnvironments: all.pairedEnvironments !== false,
     notifyOnDone: all.notifyOnDone === true,
@@ -112,12 +114,6 @@ export function ago(since: number, now: number): string {
   return `${Math.floor(minutes / 60 / 24)}일`
 }
 
-/**
- * The tooltip of the status bar button: waiting rows, then finished ones not opened yet, then the
- * working ones, one `• environment · name · age` line each (a working row's age is the time since it
- * started), at most 12, then `• 외 N개`; `확인할 것 없음` when there is nothing. The bullet keeps the
- * entries apart if Orca shows the tooltip on one line.
- */
 /** The rows that need a look, in the tooltip's order: waiting, finished and not opened, then working. */
 export function attentionRows(snapshot: FocusSnapshot): FocusItem[] {
   const order = ['input', 'done', 'working']
@@ -126,8 +122,15 @@ export function attentionRows(snapshot: FocusSnapshot): FocusItem[] {
     .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.since - a.since)
 }
 
-/** How many workspaces get a status bar button of their own. */
+/** Number of shortcut slots declared in orca-plugin.json. */
 export const JUMP_BUTTONS = 3
+
+/** Both the panel and the shortcuts must use the same rules for opening in this window. */
+function workspaceIdHere(env: string, id: string): string | null {
+  if (env === LOCAL_ENV) return id
+  const selector = selectorOf(env, id)
+  return selector.startsWith('folder:') ? selector : null
+}
 
 /** A button's text: a mark for the status and a short title, e.g. `● server-task`. */
 export function jumpText(item: FocusItem): string {
@@ -164,14 +167,12 @@ const NO_REMOTE: RemoteRead = { envs: [], sources: [] }
 
 export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource; avatars?: AvatarSource } = {}): { dispose(): void } {
   let snapshot: FocusSnapshot | null = null
-  /** Row id -> environment, for `focus.open`. */
-  let envOf = new Map<string, string>()
   let previousDone = new Set<string>()
   let previousBusy = new Set<string>()
   let seen: SeenMemory = {}
   let finished: FinishedMemory = {}
   let pins: string[] = []
-  let loaded = false
+  let loading: Promise<void> | undefined
   /** The workspace Orca shows now; undefined until Orca says. */
   let focused: string | null | undefined
   let remote: RemoteRead = NO_REMOTE
@@ -181,9 +182,15 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   let again = false
   let timer: ReturnType<typeof setTimeout> | null = null
 
-  async function load(): Promise<void> {
-    if (loaded) return
-    loaded = true
+  // Panel requests and the first workspace event can arrive together during a restart.
+  function load(): Promise<void> {
+    return (loading ??= readStoredState().catch((error) => {
+      loading = undefined
+      throw error
+    }))
+  }
+
+  async function readStoredState(): Promise<void> {
     const stored = (await orca.storage.get(STATE_KEY)) as Stored | null
     if (stored) {
       seen = stored.seen ?? {}
@@ -253,7 +260,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     )
   }
 
-  async function compute(): Promise<FocusSnapshot> {
+  async function refreshOnce(): Promise<FocusSnapshot> {
     await load()
     // The first list waits for the paired environments, so their rows are not taken for gone.
     if (!remoteRead) await readRemote()
@@ -300,23 +307,26 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       )
     }
     const items = allItems(next)
-    envOf = new Map(items.map((item) => [item.id, item.env]))
     previousDone = new Set(items.filter((i) => i.status === 'done').map((i) => i.id))
     await orca.storage.set(STATE_KEY, { seen, done: [...previousDone], busy: [...previousBusy], finished })
+    await publish(next, settings.statusBarShortcuts)
     return next
   }
 
   /** What the status bar shows now; it is redrawn only when this changes. */
   let lastBar = ''
 
-  async function publish(next: FocusSnapshot): Promise<void> {
+  async function publish(next: FocusSnapshot, shortcutLimit: number): Promise<void> {
     const changed = JSON.stringify({ ...next, generatedAt: 0 }) !== JSON.stringify({ ...snapshot, generatedAt: 0 })
     snapshot = next
-    if (!changed) return
-    void Promise.resolve(orca.storage.set(SNAPSHOT_KEY, next)).catch(() => undefined)
-    orca.panels.post('focus.changed', next)
-    await updateJumpButtons(next)
-    const bar = statusBarText(next.counts, tooltipText(next, Date.now()))
+    if (changed) {
+      void Promise.resolve(orca.storage.set(SNAPSHOT_KEY, next)).catch(() => undefined)
+      orca.panels.post('focus.changed', next)
+    }
+    // The panel snapshot survives a restart. Host buttons, command targets, ages and the
+    // user's shortcut limit can all change independently of that snapshot.
+    await updateJumpButtons(next, shortcutLimit)
+    const bar = statusBarText(next.counts, tooltipText(next, next.generatedAt))
     const shown = JSON.stringify(bar)
     if (shown === lastBar) return
     lastBar = shown
@@ -326,23 +336,36 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   }
 
   /** The workspaces the status bar buttons go to, most urgent first. */
-  let targets: FocusItem[] = []
-  let lastJumps = ''
+  const targets: (FocusItem | undefined)[] = []
+  const lastJumps: (string | undefined)[] = []
 
-  async function updateJumpButtons(next: FocusSnapshot): Promise<void> {
-    targets = attentionRows(next).slice(0, JUMP_BUTTONS)
-    const shown = JSON.stringify(targets.map((t) => [t.id, t.status, t.title]))
-    if (shown === lastJumps) return
-    lastJumps = shown
+  async function updateJumpButtons(next: FocusSnapshot, limit: number): Promise<void> {
+    const rows = attentionRows(next).filter((item) => workspaceIdHere(item.env, item.id) !== null).slice(0, limit)
+    const names = new Map(next.environments.map((s) => [s.id, s.name]))
     await Promise.all(
-      Array.from({ length: JUMP_BUTTONS }, (_, n) => {
-        const t = targets[n]
+      Array.from({ length: JUMP_BUTTONS }, async (_, n) => {
+        const t = rows[n]
         const id = `${STATUS_BAR_ID}-${n + 1}`
-        return orca.host
-          .call('statusBar.update', t ? { id, text: jumpText(t), tone: t.status === 'input' ? 'warning' : t.status === 'done' ? 'success' : 'accent', tooltip: `${t.title} — press to go there`, visible: true } : { id, visible: false })
-          .catch(() => {
-            lastJumps = ''
-          })
+        const button = t
+          ? {
+              id,
+              text: jumpText(t),
+              tone: t.status === 'input' ? 'warning' : t.status === 'done' ? 'success' : 'accent',
+              tooltip: `${names.get(t.env) ?? t.env} · ${t.title}`,
+              visible: true
+            } as const
+          : { id, visible: false }
+        const shown = JSON.stringify(button)
+        try {
+          if (shown !== lastJumps[n]) await orca.host.call('statusBar.update', button)
+          lastJumps[n] = shown
+          // Two identically named workspaces can trade places without changing the label.
+          targets[n] = t
+        } catch {
+          // Don't send a click to the wrong row. Retry just this slot on the next refresh.
+          lastJumps[n] = undefined
+          targets[n] = undefined
+        }
       })
     )
   }
@@ -357,15 +380,11 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
    * counts as having seen it, so a finished row there does not stay marked for good.
    */
   async function openRow(env: string, id: string): Promise<boolean> {
+    const workspaceId = workspaceIdHere(env, id)
+    if (workspaceId !== null) await orca.host.call('workspace.open', { workspaceId })
     finished = acknowledge(finished, id)
-    const selector = env === LOCAL_ENV ? id : selectorOf(env, id)
-    if (env !== LOCAL_ENV && !selector.startsWith('folder:')) {
-      soon()
-      return false
-    }
-    await orca.host.call('workspace.open', { workspaceId: selector })
     soon()
-    return true
+    return workspaceId !== null
   }
 
   async function go(item: FocusItem): Promise<string> {
@@ -389,8 +408,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
         let result: FocusSnapshot
         do {
           again = false
-          result = await compute()
-          await publish(result)
+          result = await refreshOnce()
         } while (again)
         return result
       } finally {
@@ -432,7 +450,9 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
 
   orca.panels.handle('focus.open', async ({ id }) => {
     await load()
-    return { opened: await openRow(envOf.get(id) ?? LOCAL_ENV, id) }
+    const item = snapshot && allItems(snapshot).find((row) => row.id === id)
+    if (!item) throw new Error('Workspace no longer listed. Refresh Focus and try again.')
+    return { opened: await openRow(item.env, id) }
   })
   orca.panels.handle('focus.pin', async ({ id, pinned }) => {
     await load()
