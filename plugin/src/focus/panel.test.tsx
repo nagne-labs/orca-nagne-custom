@@ -273,7 +273,35 @@ test('a workspace with two jobs shows both, and how many', async () => {
   assert.ok(panel.find({ text: /×2/ }))
 })
 
-test('the refresh button turns into a spinner while the read is under way, then comes back', async () => {
+/** Every node of the drawn tree with its parent, in drawing order. */
+function nodes(): { node: Node; parent: Node | undefined }[] {
+  const out: { node: Node; parent: Node | undefined }[] = []
+  const walk = (node: Node | string, parent: Node | undefined) => {
+    if (typeof node === 'string') return
+    out.push({ node, parent })
+    for (const child of node.children ?? []) walk(child, node)
+  }
+  walk(panel!.tree() as Node, undefined)
+  return out
+}
+
+/** The box around the refresh button or its spinner, with what it holds. */
+function refreshSlot(): { props: Record<string, unknown> | undefined; holds: string; labelHidden: unknown } {
+  const hit = nodes().find(
+    ({ node }) => (node.type === 'IconButton' && node.props?.label === 'Refresh') || node.type === 'Spinner'
+  )
+  assert.ok(hit, 'no refresh button or spinner drawn')
+  return { props: hit.parent?.props, holds: hit.node.type, labelHidden: hit.node.props?.labelHidden }
+}
+
+/** The text and kind of every row and heading below the header, in drawing order. */
+function body(): string[] {
+  return nodes()
+    .filter(({ node }) => node.type !== 'Spinner' && node.type !== 'IconButton')
+    .map(({ node }) => `${node.type}:${(node.children ?? []).filter((c) => typeof c === 'string').join('')}:${String(node.props?.title ?? '')}`)
+}
+
+test('a refresh keeps the rows and the header size; only the button glyph turns', async () => {
   let calls = 0
   const host = mockHost({
     requests: {
@@ -285,15 +313,32 @@ test('the refresh button turns into a spinner while the read is under way, then 
     }
   })
   panel = await mount(panelModule, { host, locale: 'en' })
-  assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
+  const before = refreshSlot()
+  const rowsBefore = body()
+  assert.equal(before.holds, 'IconButton')
+  assert.equal(before.props?.width, panelModule.REFRESH_SLOT)
+  assert.equal(before.props?.height, panelModule.REFRESH_SLOT)
+  assert.ok(panel.find({ text: /Keep the query string/ }))
+
   const pressing = panel.press({ type: 'IconButton', label: 'Refresh' })
   await sleep(100)
-  assert.ok(panel.find({ type: 'Spinner', label: 'Loading…' }))
+  const during = refreshSlot()
+  // The spinner sits in the same 32 px slot, with no visible "Loading…" beside it.
+  assert.equal(during.holds, 'Spinner')
+  assert.deepEqual(during.props, before.props)
+  assert.equal(during.labelHidden, true)
+  assert.equal(panel.find({ text: /Loading/ }), null)
+  // The rows stay drawn, the same and in the same order, while the read is under way.
+  assert.ok(panel.find({ text: /Keep the query string/ }))
+  assert.deepEqual(body(), rowsBefore)
+
   await pressing
   await sleep(500)
   await panel.post('focus.noop', null)
-  assert.equal(panel.find({ type: 'Spinner', label: 'Loading…' }), null)
-  assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
+  const after = refreshSlot()
+  assert.equal(after.holds, 'IconButton')
+  assert.deepEqual(after.props, before.props)
+  assert.deepEqual(body(), rowsBefore)
 })
 
 test('a bot row of a paired server is pressable and asks the worker to open it', async () => {
