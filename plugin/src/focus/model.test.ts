@@ -185,7 +185,7 @@ describe('sections', () => {
   /** A workspace last active `daysAgo` days before NOW. */
   function src(id: string, state: NonNullable<WorkspaceRow['status']>['state'], extra: Partial<Source> & { daysAgo?: number; unread?: boolean; project?: string } = {}): Source {
     const { daysAgo = 1, unread = false, project = 'proj', ...rest } = extra
-    const row = ws(id, state, unread, { project, status: { state, unread, terminalCount: 0, lastActivityAt: NOW - daysAgo * DAY } })
+    const row = ws(id, state, unread, { project, status: { state, unread, terminalCount: 1, lastActivityAt: NOW - daysAgo * DAY } })
     return { env: LOCAL_ENV, ws: row, agents: [], bot: false, ...rest }
   }
 
@@ -338,5 +338,28 @@ describe('a line under a row that repeats its name', () => {
     assert.equal(repeatsName('Fix the login bug', 'api · Fix login', 'api'), false)
     assert.equal(repeatsName(null, 'x'), false)
     assert.equal(repeatsName('👑', '👑 Bob-bot'), false)
+  })
+})
+
+describe('a state Orca forgot to clear', () => {
+  const working = (terminalCount: number, unread = false) => ws('w', 'working', unread, { status: { state: 'working', unread, terminalCount, lastActivityAt: 1000 } })
+  const agent = (state: AgentRow['state']): AgentRow => ({ terminalId: 't', title: null, agent: 'claude', state, stateStartedAt: 1, task: null })
+
+  test('no live terminal: not working, done only when unread', () => {
+    assert.equal(liveStatus(working(0), [agent('working')], true), null)
+    assert.equal(liveStatus(working(0, true), [], true), 'done')
+  })
+
+  test('an answered agent list without a live agent: not working; a failed read does not decide', () => {
+    assert.equal(liveStatus(working(1), [], true), null)
+    assert.equal(liveStatus(working(1), [agent('done')], true), null)
+    assert.equal(liveStatus(working(1), [], false), 'working')
+    assert.equal(liveStatus(working(1), [agent('working')], true), 'working')
+    assert.equal(liveStatus(working(1), [agent('waiting')], true), 'input')
+  })
+
+  test('a waiting prompt of a closed terminal does not need you', () => {
+    const permission = ws('p', 'permission', false, { status: { state: 'permission', unread: false, terminalCount: 0, lastActivityAt: 1 } })
+    assert.equal(liveStatus(permission, [], true), null)
   })
 })

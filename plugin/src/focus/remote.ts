@@ -100,7 +100,7 @@ export function sourcesFromPs(envId: string, result: unknown): Source[] {
         lastActivityAt: row.lastActivityAt || null
       }
     }
-    sources.push({ env: envId, ws, agents: agentsOf(row), bot })
+    sources.push({ env: envId, ws, agents: agentsOf(row), agentsKnown: Array.isArray(row.agents), bot })
   }
   return sources
 }

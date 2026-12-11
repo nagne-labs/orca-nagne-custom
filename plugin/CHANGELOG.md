@@ -2,6 +2,43 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.6.2
+
+### Fixed: a closed terminal or an exited agent stays alive in the list
+
+- Symptom (owner): "'server-task / Srv2 qwen mt…' 줄이 있는데, 오너가 그 터미널에 가서 exit로 닫아도 계속 살아
+  있는 것(작업 중이나 끝남 상태)으로 남는다."
+- What was checked: the row is a workspace of this PC. `liveStatus()` in `src/focus/model.ts` took
+  Orca's own `working` / `permission` state at its word, and the finished mark made in
+  `advanceFinished()` stayed until the workspace was opened, whether or not any terminal was left. Orca
+  does not always clear its state when an agent is left with `exit` or its terminal is closed, so the
+  plugin showed it as working or finished for good. Not reproduced with a real agent: the
+  `qwen` workspace read `active` with no agent when I looked, and a test terminal closed with `exit` took
+  `liveTerminalCount` from 2 back to 1 at once, so the count can be trusted.
+- Fix: `liveStatus(ws, agents, agentsKnown)` no longer counts Orca's `working`/`permission` (or agent
+  rows) when the workspace has no live terminal (`status.terminalCount === 0`), or when Orca answered
+  `agents.list` and no agent is working, blocked or waiting (a failed read, `agentsOf()` now returns
+  null, does not decide). `src/focus/worker.ts` drops a finished mark when the workspace has no
+  terminal left; the 15-second refresh applies the same rules even without an event. Tests:
+  `model.test.ts` (stale states), `worker.test.ts` (closed terminal, exited agent, finished mark).
+- Unchanged on purpose: a workspace you are looking at when its agent stops still shows done until you
+  leave it (0.5.x behavior).
+
+### Not possible: full name on hover for a shortened row
+
+- Orca's panel components have a tooltip only on `Button` and `IconButton`. A `Button` cannot hold the
+  row's layout (Orca refused the panel with "패널이 Orca에서 표시할 수 없는 레이아웃을 보냈습니다" when I tried a
+  `Button` around the row and around the title inside it), and `Text`, `ListItem` and `Image` have no
+  tooltip or title. So a shortened name cannot show its full text on hover. The full list with names is in the
+  status bar tooltip; widening the sidebar shows more of a name.
+
+### Changed: status bar tooltip includes working rows
+
+- Symptom (owner): "작업 중인 워크스페이스도 확인해야 할 항목이다."
+- `tooltipText()` in `src/focus/worker.ts`: order waiting, finished-not-opened, working; each
+  `• environment · name · age` (working: time since it started); at most 12 lines, then `• 외 N개`;
+  `확인할 것 없음` when empty. Tests: `worker.test.ts`.
+
 ## 0.6.1
 
 ### Fixed: bot pictures missing for every bot

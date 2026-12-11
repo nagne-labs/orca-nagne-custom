@@ -78,12 +78,13 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
   }
 }
 
-async function agentsOf(orca: OrcaWorkerApi, workspaceId: string): Promise<AgentRow[]> {
+/** The agents of a workspace, or null when Orca could not say. */
+async function agentsOf(orca: OrcaWorkerApi, workspaceId: string): Promise<AgentRow[] | null> {
   try {
     const answer = await orca.host.call('agents.list', { workspaceId })
     return answer.agents as AgentRow[]
   } catch {
-    return []
+    return null
   }
 }
 
@@ -97,7 +98,7 @@ async function hiddenProjects(orca: OrcaWorkerApi): Promise<Set<string>> {
   }
 }
 
-const TOOLTIP_ROWS = 10
+const TOOLTIP_ROWS = 12
 
 /** `방금`, `5분`, `3시간`, `2일`: how long ago, for a tooltip line. */
 export function ago(since: number, now: number): string {
@@ -109,14 +110,14 @@ export function ago(since: number, now: number): string {
 }
 
 /**
- * The tooltip of the status bar button: only what the owner has to look at, waiting rows first and
- * then finished ones not opened yet, one `• environment · name · age` line each (at most 10), and
- * the number of working ones at the bottom. The bullet keeps the lines apart if Orca shows the
- * tooltip on one line.
+ * The tooltip of the status bar button: waiting rows, then finished ones not opened yet, then the
+ * working ones, one `• environment · name · age` line each (a working row's age is the time since it
+ * started), at most 12, then `• 외 N개`; `확인할 것 없음` when there is nothing. The bullet keeps the
+ * entries apart if Orca shows the tooltip on one line.
  */
 export function tooltipText(snapshot: FocusSnapshot, now: number): string {
   const names = new Map(snapshot.environments.map((s) => [s.id, s.name]))
-  const order = ['input', 'done']
+  const order = ['input', 'done', 'working']
   const rows = watchedItems(snapshot)
     .filter((i) => order.includes(i.status))
     .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.since - a.since)
@@ -124,10 +125,8 @@ export function tooltipText(snapshot: FocusSnapshot, now: number): string {
     const where = i.bot ? '봇' : (names.get(i.env) ?? i.env)
     return `• ${where} · ${i.title}${i.since > 0 ? ` · ${ago(i.since, now)}` : ''}`
   })
-  if (rows.length > TOOLTIP_ROWS) lines.push(`• +${rows.length - TOOLTIP_ROWS}`)
-  if (lines.length === 0) lines.push('확인할 것 없음')
-  if (snapshot.counts.working > 0) lines.push(`작업 중 ${snapshot.counts.working}`)
-  return lines.join('\n')
+  if (rows.length > TOOLTIP_ROWS) lines.push(`• 외 ${rows.length - TOOLTIP_ROWS}개`)
+  return lines.length ? lines.join('\n') : '확인할 것 없음'
 }
 
 export function statusBarText(counts: Record<LiveStatus, number>, tooltip: string): {
@@ -214,7 +213,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
         ws.status?.state === 'permission' ||
         ws.status?.state === 'done'
     )
-    const agents = new Map<string, AgentRow[]>()
+    const agents = new Map<string, AgentRow[] | null>()
     await Promise.all(candidates.map(async (ws) => agents.set(ws.id, await agentsOf(orca, ws.id))))
 
     return Promise.all(
@@ -224,6 +223,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
           env: LOCAL_ENV,
           ws,
           agents: agents.get(ws.id) ?? [],
+          agentsKnown: agents.get(ws.id) != null,
           bot,
           hidden: !!ws.projectId && hidden.has(ws.projectId),
           avatar: bot && deps.avatars ? await deps.avatars.of(ws.path) : null
@@ -246,9 +246,12 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     const envs: EnvMeta[] = [{ id: LOCAL_ENV, name: LOCAL_ENV, error: null }, ...remote.envs]
 
     const raw = new Map<string, LiveStatus | null>()
-    for (const source of sources) raw.set(source.ws.id, liveStatus(source.ws, source.agents))
+    for (const source of sources) raw.set(source.ws.id, liveStatus(source.ws, source.agents, source.agentsKnown))
     const unreadable = (id: string) => remote.envs.some((env) => env.error && id.startsWith(`${env.id} `))
     ;({ finished, busy: previousBusy } = advanceFinished(previousBusy, raw, finished, now, unreadable))
+    // A workspace whose terminals are all closed (the agent was left with `exit` and the terminal
+    // closed) has nothing left to look at: its finished mark goes.
+    for (const source of sources) if (source.ws.status?.terminalCount === 0) finished = acknowledge(finished, source.ws.id)
     const live = withFinished(raw, finished)
     seen = advanceSeen(previousDone, live, seen, now, settings.seenLingerMinutes)
 

@@ -41,6 +41,8 @@ export type Source = {
   agents: readonly AgentRow[]
   /** The workspace is an Orca bot's home. */
   bot: boolean
+  /** `agents` is Orca's answer for this workspace, not a failed or skipped read. */
+  agentsKnown?: boolean
   /** Its project is hidden in Orca's own sidebar. */
   hidden?: boolean
   /** A bot's picture as a data URL, as Orca's sidebar shows it; null when unknown. */
@@ -145,12 +147,24 @@ export function isBotWorkspace(ws: Pick<WorkspaceRow, 'projectId' | 'path'>): bo
 }
 
 /** The workspace's own status, before seen-memory: null means "nothing going on". */
-export function liveStatus(ws: WorkspaceRow, agents: readonly AgentRow[] = []): Exclude<LiveStatus, 'seen'> | null {
-  const state = ws.status?.state
-  if (state === 'permission' || agents.some((a) => a.state === 'blocked' || a.state === 'waiting')) {
+export function liveStatus(
+  ws: WorkspaceRow,
+  agents: readonly AgentRow[] = [],
+  /** `agents` is Orca's real answer (an empty list means no agent), not a failed read. */
+  agentsKnown = false
+): Exclude<LiveStatus, 'seen'> | null {
+  // Orca's own `working` / `permission` can outlive the agent: after its terminal is closed, or the
+  // agent was left with `exit`, no event clears it. With no live terminal, or an answered agent list
+  // without a live agent in it, the state is stale and the workspace is quiet (done if unread).
+  const noTerminal = ws.status?.terminalCount === 0
+  const liveAgent = agents.some((a) => a.state === 'working' || a.state === 'blocked' || a.state === 'waiting')
+  const stale = noTerminal || (agentsKnown && !liveAgent)
+  const state = stale && (ws.status?.state === 'working' || ws.status?.state === 'permission') ? undefined : ws.status?.state
+  const rows = noTerminal ? [] : agents
+  if (state === 'permission' || rows.some((a) => a.state === 'blocked' || a.state === 'waiting')) {
     return 'input'
   }
-  if (state === 'working' || agents.some((a) => a.state === 'working')) return 'working'
+  if (state === 'working' || rows.some((a) => a.state === 'working')) return 'working'
   if (ws.status?.unread) return 'done'
   return null
 }

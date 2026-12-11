@@ -349,19 +349,32 @@ test('the status bar button runs focus.show, which shows the panel through the C
   assert.deepEqual(shown, ['C:\\Orca\\resources\\bin\\orca.exe'])
 })
 
-test('the status bar tooltip lists what needs the owner, waiting first, and only counts the working ones', async () => {
+test('the status bar tooltip lists waiting, then finished, then working rows with their age, and says so when empty', async () => {
   const host = await start()
   await focus('elsewhere')
   await fresh()
   const tooltip = () => (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip
-  assert.equal(tooltip(), '확인할 것 없음\n작업 중 1')
+  assert.match(tooltip(), /^• This .+ · api · Fix login · (방금|\d+(분|시간|일))$/)
 
   host.respond('agents.list', { agents: [] })
   host.respond('workspace.list', list(row('done', true)))
   await fresh()
-  const lines = tooltip().split('\n')
-  assert.equal(lines.length, 1)
-  assert.match(lines[0]!, /^• This .+ · .+ · (방금|\d+분)$/)
+  assert.match(tooltip(), /^• This .+ · api · Fix login(?: · (방금|\d+(분|시간|일)))?$/)
+
+  host.respond('workspace.list', list(row('inactive', false)))
+  await focus('ws-1')
+  await fresh()
+  assert.equal(tooltip(), '확인할 것 없음')
+})
+
+test('the tooltip has at most 12 lines and counts the rest', async () => {
+  const many = Array.from({ length: 15 }, (_, n) => row('working', false, { id: `w${n}`, name: `job ${n}` }))
+  const host = await start({ workspaces: list(...many) })
+  await focus('elsewhere')
+  await fresh()
+  const lines = (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip.split('\n')
+  assert.equal(lines.length, 13)
+  assert.equal(lines.at(-1), '• 외 3개')
 })
 
 test('how long ago, in the tooltip', () => {
@@ -370,4 +383,38 @@ test('how long ago, in the tooltip', () => {
   assert.equal(ago(now - 5 * 60_000, now), '5분')
   assert.equal(ago(now - 3 * 3600_000, now), '3시간')
   assert.equal(ago(now - 2 * 24 * 3600_000, now), '2일')
+})
+
+test('a workspace whose terminal was closed is not left working', async () => {
+  const closed = row('working', false, { status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: LAST } })
+  await start({ workspaces: list(closed) })
+  await focus('elsewhere')
+  const snap = await fresh()
+  assert.equal(snap.counts.working, 0)
+  assert.deepEqual(statusOfRow(snap), ['idle'])
+})
+
+test('an agent left with exit does not keep its workspace working, but an unreadable agent list does not decide', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  assert.equal((await fresh()).counts.working, 1)
+  // Orca still says working, its agent list is empty: the agent is gone.
+  host.respond('agents.list', { agents: [] })
+  assert.equal((await fresh()).counts.working, 0)
+})
+
+test('a finished mark goes when the workspace has no terminal left', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  host.respond('agents.list', agents)
+  assert.equal((await fresh()).counts.working, 1)
+  // The agent stops: finished, until opened.
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('inactive', false)))
+  assert.equal((await fresh()).counts.done, 1)
+  // Its terminal is closed.
+  host.respond('workspace.list', list(row('inactive', false, { status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: LAST } })))
+  const snap = await fresh()
+  assert.equal(snap.counts.done, 0)
+  assert.deepEqual(statusOfRow(snap), ['idle'])
 })
