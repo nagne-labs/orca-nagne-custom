@@ -38,7 +38,7 @@ is listed; everything quiet folds away.
 
 ## Focus panel
 
-- **One section per environment.** This Mac is one; each paired Orca server is another. A section
+- **One section per environment.** This machine (`This PC (name)`, `This Mac (name)`, or the name you give it) is one; each paired Orca server is another. A section
   with live work is open, a quiet one is closed, and a section you open or close by hand stays
   that way.
 - **Live rows are listed.** A workspace shows while an agent in it is working (accent dot), waits
@@ -89,7 +89,7 @@ Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
 - **Paired servers are read through the Orca CLI.** The plugin API's `workspace.list` returns
   only this Orca's own workspaces (checked on Orca 1.4.304), so the worker runs
   `orca worktree ps --environment <id> --json` once a minute per paired server
-  (`src/focus/remote.ts`). This Mac updates on Orca's events; a paired server can be a minute
+  (`src/focus/remote.ts`). This machine updates on Orca's events; a paired server can be a minute
   behind, and work that starts and stops between two reads is missed. The CLI is found inside the
   Orca app on macOS and next to `Orca.exe` on Windows (`resources\bin\orca.exe`; Node cannot
   start the `orca.cmd` wrapper without a shell). Elsewhere `orca` must be on the worker's `PATH`, or

@@ -9,6 +9,7 @@ import {
   isBotWorkspace,
   liveStatus,
   LOCAL_ENV,
+  localName,
   parseEnvLabels,
   summaryOf,
   titleOf,
@@ -157,7 +158,12 @@ describe('names', () => {
     assert.equal(envName({ id: 'e-1', name: 'orca-Work' }, labels), '🏢 회사')
     assert.equal(envName({ id: 'e-9', name: 'orca-Laptop' }, labels), '💻 맥북')
     assert.equal(envName({ id: 'e-2', name: 'orca-Other' }, labels), 'orca-Other')
-    assert.equal(envName({ id: LOCAL_ENV, name: LOCAL_ENV }, []), 'This Mac')
+    assert.equal(envName({ id: LOCAL_ENV, name: LOCAL_ENV }, [], localName('darwin')), 'This Mac')
+    assert.equal(envName({ id: LOCAL_ENV, name: LOCAL_ENV }, []), 'This computer')
+    assert.equal(localName('win32', ' BOB-PC '), 'This PC (BOB-PC)')
+    assert.equal(localName('win32'), 'This PC')
+    assert.equal(localName('darwin', 'mini'), 'This Mac (mini)')
+    assert.equal(localName('linux', 'box'), 'This computer (box)')
   })
 
   test('a row is titled project and workspace, without saying the same thing twice', () => {
@@ -189,7 +195,7 @@ describe('sections', () => {
       live,
       seen: extra.seen ?? {},
       pins: extra.pins ?? [],
-      options: { seenLingerMinutes: 0, foldDays: extra.foldDays ?? 3, labels: parseEnvLabels(extra.labels ?? '') },
+      options: { seenLingerMinutes: 0, foldDays: extra.foldDays ?? 3, labels: parseEnvLabels(extra.labels ?? ''), localName: 'This PC (BOB)' },
       now: NOW
     })
   }
@@ -260,7 +266,7 @@ describe('sections', () => {
 
   test('without names, this machine comes first and the rest follow by name', () => {
     const snap = build([], { envs: [work, laptop, local] })
-    assert.deepEqual(snap.environments.map((s) => s.name), ['This Mac', 'orca-Laptop', 'orca-Work'])
+    assert.deepEqual(snap.environments.map((s) => s.name), ['This PC (BOB)', 'orca-Laptop', 'orca-Work'])
   })
 
   test('an environment that could not be read keeps its section and says why', () => {

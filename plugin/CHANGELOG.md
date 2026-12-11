@@ -2,6 +2,37 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.4.2
+
+### Symptom
+
+On the company Windows PC this machine's section was called `This Mac`. The owner: "왜 회사 PC가
+This Mac으로 보이지? 회사로 보여야 하는데."
+
+### Cause
+
+- `envName()` in `src/focus/model.ts` returned the fixed text `This Mac` for this machine whenever
+  the `Environment names` setting had no `local = ...` line, on every platform.
+- The setting was empty on this PC: Orca has no command to write a plugin's settings from
+  outside, so it has to be typed in Settings → Plugins (a plugin can write its own settings with
+  `orca.settings.set`, but nothing here triggers that, and Orca's stored settings are not edited
+  by hand).
+
+### Fix
+
+- New `localName(platform, host)` in `src/focus/model.ts`: `This PC` on Windows, `This Mac` on
+  macOS, `This computer` elsewhere, followed by the computer name, e.g. `This PC (BOB-BWG-EQR6)`.
+  `src/focus/worker.ts` (`thisMachine()`, `node:os` `hostname()`) passes it to `buildSnapshot` as
+  `options.localName`; `envName()` uses it only when no label names `local`.
+- A `local = ...` line in `Environment names` still wins, so `local = 🏢 회사` shows as `🏢 회사`.
+- Tests: `model.test.ts` (`localName` for each platform and the default; the unnamed-section test).
+
+### Known limits
+
+- The company names still have to be entered once in Settings → Plugins → Environment names:
+  `local = 🏢 회사`, `080203ca-7e8a-4397-9c0b-237d2a86540f = 🏠 집`,
+  `98b8a238-363e-4662-adca-e3162a84d398 = 💻 MBP`.
+
 ## 0.4.1
 
 ### Symptom

@@ -128,6 +128,8 @@ export type ViewOptions = {
   /** Quiet rows at least this many days old fold away; 0 folds every quiet row. */
   foldDays: number
   labels: readonly EnvLabel[]
+  /** What this machine's section is called when no label names it; see `localName`. */
+  localName?: string
 }
 
 /** Folded quiet rows listed per environment before the rest is only counted. */
@@ -252,10 +254,17 @@ function labelIndex(env: Pick<EnvMeta, 'id' | 'name'>, labels: readonly EnvLabel
   return labels.findIndex((l) => l.key === env.id.toLowerCase() || l.key === env.name.toLowerCase())
 }
 
-export function envName(env: Pick<EnvMeta, 'id' | 'name'>, labels: readonly EnvLabel[]): string {
+/** The default name of this machine's section: `This Mac`, `This PC` or `This computer`, with the computer name when known. */
+export function localName(platform: string, host?: string): string {
+  const base = platform === 'darwin' ? 'This Mac' : platform === 'win32' ? 'This PC' : 'This computer'
+  const name = host?.trim()
+  return name ? `${base} (${name})` : base
+}
+
+export function envName(env: Pick<EnvMeta, 'id' | 'name'>, labels: readonly EnvLabel[], local = 'This computer'): string {
   const i = labelIndex(env, labels)
   if (i !== -1) return labels[i]!.label
-  return env.id === LOCAL_ENV ? 'This Mac' : env.name
+  return env.id === LOCAL_ENV ? local : env.name
 }
 
 /** `project · workspace`; one of them alone when the workspace is just the project's main checkout. */
@@ -324,7 +333,7 @@ export function buildSnapshot(input: {
   for (const env of envs) {
     sections.set(env.id, {
       id: env.id,
-      name: envName(env, options.labels),
+      name: envName(env, options.labels, options.localName),
       here: env.id === LOCAL_ENV,
       error: env.error,
       pinned: [],

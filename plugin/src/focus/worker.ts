@@ -11,6 +11,7 @@ import {
   isBotWorkspace,
   liveStatus,
   LOCAL_ENV,
+  localName,
   newlyDone,
   parseEnvLabels,
   watchedItems,
@@ -24,9 +25,19 @@ import {
   type Source,
   type WorkspaceRow
 } from './model'
+import { hostname } from 'node:os'
 import type { AvatarSource } from './avatar'
 import { selectorOf, type RemoteRead, type RemoteSource } from './remote'
 import '../protocol'
+
+function thisMachine(): string {
+  try {
+    return localName(process.platform, hostname())
+  } catch {
+    return localName(process.platform)
+  }
+}
+const LOCAL_NAME = thisMachine()
 
 export const STATUS_BAR_ID = 'focus'
 const STATE_KEY = 'focus.state'
@@ -210,7 +221,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       finished,
       pins,
       focused: focused ?? null,
-      options: { seenLingerMinutes: settings.seenLingerMinutes, foldDays: settings.foldDays, labels: parseEnvLabels(settings.environments) },
+      options: { seenLingerMinutes: settings.seenLingerMinutes, foldDays: settings.foldDays, labels: parseEnvLabels(settings.environments), localName: LOCAL_NAME },
       now
     })
 
