@@ -25,7 +25,7 @@ import {
   update,
   type PanelContext
 } from 'orca'
-import { repeatsName, setEnvLabel, type BotSection, type EnvSection, type FocusItem, type FocusSnapshot, type FocusStatus } from './model'
+import { plainName, repeatsName, setEnvLabel, type BotSection, type EnvSection, type FocusItem, type FocusSnapshot, type FocusStatus } from './model'
 import '../protocol'
 
 const snapshot = atom<FocusSnapshot | null>(null)
@@ -185,6 +185,11 @@ function tally(items: readonly FocusItem[]): string {
   return parts.join(', ')
 }
 
+/** A bot with no picture shows its first letter. */
+export function initialOf(name: string): string {
+  return ([...plainName(name)][0] ?? '?').toUpperCase()
+}
+
 function Line({ item }: { item: FocusItem }) {
   const labels = t()
   const quiet = item.status === 'idle'
@@ -212,6 +217,13 @@ function Line({ item }: { item: FocusItem }) {
         </Text>
       )}
       {/* `xs` is still too big beside a line of text; a fixed box sizes the picture like Orca's sidebar does. */}
+      {item.bot && !item.avatar ? (
+        <Box width={20} height={20} shrink={false} align="center" justify="center">
+          <Text muted weight="semibold" size="xs">
+            {initialOf(item.name)}
+          </Text>
+        </Box>
+      ) : null}
       {item.avatar ? (
         <Box width={20} height={20} shrink={false}>
           <Image src={item.avatar} alt={labels.avatar(item.name)} size="full" fit="contain" rounded />
@@ -280,7 +292,9 @@ function StarRow({ item }: { item: FocusItem }) {
           </List>
         </Box>
       ) : (
-        <IconButton icon="star" label={labels.pin} tooltip={labels.pin} variant="ghost" size="xs" onPress={() => pin(item, true)} />
+        <Box shrink={false} paddingY="xs">
+          <IconButton icon="star" label={labels.pin} tooltip={labels.pin} variant="ghost" size="xs" onPress={() => pin(item, true)} />
+        </Box>
       )}
     </Row>
   )

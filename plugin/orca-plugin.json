@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Personal Orca customizations. First one: a Focus panel with one section per environment (this Mac and paired Orca servers) where live and recent workspaces are listed, work quiet for days folds away, starred workspaces and bots stay on top, and bots show their pictures.",
   "license": "MIT",
   "engines": {
@@ -75,6 +75,15 @@
         "type": "string",
         "default": "",
         "placeholder": "C:\\Users\\you\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe"
+      },
+      {
+        "key": "botMascots",
+        "title": "Bot mascots",
+        "description": "One per line: `bot name = code`. Bots of paired servers cannot be read from here, so their picture comes from this table (a code is a letter and a digit, e.g. H1; the files are in assets/mascots). A bot with no line shows its initial.",
+        "type": "string",
+        "default": "👑 Bob-bot = H1\n감사봇 = N1\n유튜브봇 = L2\n야귀봇 = K2\n비서 = P3\nX봇 = H1",
+        "multiline": true,
+        "placeholder": "비서 = P3"
       },
       {
         "key": "foldDays",

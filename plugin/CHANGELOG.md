@@ -2,6 +2,56 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.6.1
+
+### Fixed: bot pictures missing for every bot
+
+- Symptom (owner): "Focus 패널의 모든 봇(이 PC·집 맥·노트북 봇 전부)에서 대표 이미지가 안 보인다."
+- Cause: the six bots all live on the home Mac. `createAvatars().of()` in `src/focus/avatar.ts` read
+  `bot.json` only from this machine's disk, so a paired server's bot never got a picture
+  (`orca worktree ps` and `orca bot list` return no avatar for a paired server). The pictures
+  themselves came from `scripts/mascots.mjs`, which used macOS `sips` and `/Applications`, and had
+  never been run on this PC, so `assets/mascots/` did not exist here at all.
+- Fix: the 20 mascots are committed as `assets/mascots/<code>.webp`, copied unchanged from
+  stablyai/orca `src/shared/bot-mascots` (MIT, Copyright (c) 2026 Lovecast Inc., see
+  `assets/mascots/LICENSE`; panels accept the webp directly, so no conversion), `scripts/mascots.mjs`
+  and the gitignore line are gone. New setting `Bot mascots` (`botMascots`): one `bot name = code`
+  per line, default `👑 Bob-bot = H1`, `감사봇 = N1`, `유튜브봇 = L2`, `야귀봇 = K2`, `비서 = P3`, `X봇 = H1`.
+  `parseMascots()` / `mascotByName()` in `avatar.ts` match a name apart from emoji, case and
+  punctuation; the worker (`src/focus/worker.ts`) gives a bot without a `bot.json` picture the table's
+  mascot; a bot with neither shows its initial (`initialOf()` in `panel.tsx`). Test: `avatar.test.ts`,
+  `panel.test.tsx`. Checked on this PC: the Bob-bot row of the home Mac shows its H1 mascot. The
+  other five use the same path (covered by tests); open the bot fold to see them.
+- Known limit: the table must be kept by hand when a bot is added or its mascot changes; Orca does not
+  hand a paired server's bot picture to another computer.
+
+### Fixed by this release: my own import mistake
+
+- While adding the initial letter, `panel.tsx` imported a helper from `avatar.ts`, which imports a Node
+  module; the panel runs in a browser frame, so it failed to load (`Failed to fetch dynamically imported module`). The
+  helper (`plainName`) now lives in `model.ts`, and `frame-imports.test.ts` fails when the panel reaches a
+  `node:` import, directly or through another file (checked by adding the bad import back).
+
+### Changed: status bar tooltip
+
+- Symptom (owner): hovering the bottom button showed no list of what to check.
+- Findings: Orca does show an item's tooltip (a Radix tooltip whose text is the `tooltip` field plus the command's
+  name, read from the Orca 1.4.304 renderer) and `statusBar.update` was sending ours, but the 0.6.0 text
+  was a header plus every working row, and its line breaks may be shown as spaces. Whether Orca
+  keeps the line breaks could not be seen without hovering (that needs the owner's window).
+- Fix: `tooltipText()` in `src/focus/worker.ts`: waiting rows first, then finished ones not opened yet,
+  one `• environment · name · age` line each (at most 10, then `• +N`), then `작업 중 N`; `확인할 것
+  없음` when there is nothing. The leading `•` keeps the entries apart even if the lines run together.
+  `ago()` gives `방금/분/시간/일`. Tests: `worker.test.ts`.
+
+### Changed: star and age on the name's line
+
+- Symptom (owner): name, age and star should be on one line.
+- Finding: they were already one row at 416 px and at 260 px (long names end with `…`, age and star stay at the right),
+  but the small star sat a few pixels above the first line. `StarRow()` in `panel.tsx` now pads the
+  star (`Box paddingY="xs"`) so it lines up with the name. Checked at 260 px and at the normal width;
+  narrower than that, or a bot row with a picture, was checked only at the normal width.
+
 ## 0.6.0
 
 ### New: status bar button and `Focus: show the panel` command

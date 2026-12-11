@@ -2,7 +2,7 @@ import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 
 import type { OrcaWorkerApi } from 'orca/worker'
 import { psResult } from './fixtures'
 import { remoteId, sourcesFromPs, type RemoteRead, type RemoteSource } from './remote'
-import { activateFocus } from './worker'
+import { activateFocus, ago } from './worker'
 import type { FocusItem } from './model'
 
 /** Every quiet row of a section, listed or folded. */
@@ -349,13 +349,25 @@ test('the status bar button runs focus.show, which shows the panel through the C
   assert.deepEqual(shown, ['C:\\Orca\\resources\\bin\\orca.exe'])
 })
 
-test('the status bar tooltip lists the workspaces that work, wait or finished, with their environment', async () => {
+test('the status bar tooltip lists what needs the owner, waiting first, and only counts the working ones', async () => {
   const host = await start()
   await focus('elsewhere')
   await fresh()
-  const bar = host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }
-  const lines = bar.tooltip.split('\n')
-  assert.match(lines[0]!, /^Focus: 1 working/)
-  assert.ok(lines.some((l) => /^작업 · .+ \(This .+\)$/.test(l)))
-  assert.equal(lines.at(-1), 'Press to show the panel.')
+  const tooltip = () => (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip
+  assert.equal(tooltip(), '확인할 것 없음\n작업 중 1')
+
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('done', true)))
+  await fresh()
+  const lines = tooltip().split('\n')
+  assert.equal(lines.length, 1)
+  assert.match(lines[0]!, /^• This .+ · .+ · (방금|\d+분)$/)
+})
+
+test('how long ago, in the tooltip', () => {
+  const now = 10 * 24 * 3600_000
+  assert.equal(ago(now - 20_000, now), '방금')
+  assert.equal(ago(now - 5 * 60_000, now), '5분')
+  assert.equal(ago(now - 3 * 3600_000, now), '3시간')
+  assert.equal(ago(now - 2 * 24 * 3600_000, now), '2일')
 })

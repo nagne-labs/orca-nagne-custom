@@ -27,7 +27,7 @@ import {
   type WorkspaceRow
 } from './model'
 import { hostname } from 'node:os'
-import type { AvatarSource } from './avatar'
+import { DEFAULT_MASCOTS, mascotByName, parseMascots, type AvatarSource } from './avatar'
 import { selectorOf, type RemoteRead, type RemoteSource } from './remote'
 import '../protocol'
 
@@ -57,6 +57,7 @@ type Settings = {
   pairedEnvironments: boolean
   notifyOnDone: boolean
   orcaCli: string
+  botMascots: string
 }
 
 function count(value: unknown, fallback: number): number {
@@ -72,7 +73,8 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
     environments: typeof all.environments === 'string' ? all.environments : '',
     pairedEnvironments: all.pairedEnvironments !== false,
     notifyOnDone: all.notifyOnDone === true,
-    orcaCli: typeof all.orcaCli === 'string' ? all.orcaCli.trim() : ''
+    orcaCli: typeof all.orcaCli === 'string' ? all.orcaCli.trim() : '',
+    botMascots: typeof all.botMascots === 'string' ? all.botMascots : DEFAULT_MASCOTS
   }
 }
 
@@ -96,18 +98,39 @@ async function hiddenProjects(orca: OrcaWorkerApi): Promise<Set<string>> {
 }
 
 const TOOLTIP_ROWS = 10
-const MARK: Partial<Record<FocusItem['status'], string>> = { input: '기다림', done: '완료', working: '작업' }
 
-/** One tooltip line per workspace that works, waits or finished: `작업 · title (environment)`. */
-export function tooltipLines(snapshot: FocusSnapshot): string[] {
-  const names = new Map(snapshot.environments.map((s) => [s.id, s.name]))
-  return watchedItems(snapshot)
-    .filter((i) => MARK[i.status])
-    .sort((a, b) => ['input', 'done', 'working'].indexOf(a.status) - ['input', 'done', 'working'].indexOf(b.status))
-    .map((i) => `${MARK[i.status]} · ${i.title}${i.bot ? '' : ` (${names.get(i.env) ?? i.env})`}`)
+/** `방금`, `5분`, `3시간`, `2일`: how long ago, for a tooltip line. */
+export function ago(since: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - since) / 60_000))
+  if (minutes < 1) return '방금'
+  if (minutes < 60) return `${minutes}분`
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}시간`
+  return `${Math.floor(minutes / 60 / 24)}일`
 }
 
-export function statusBarText(counts: Record<LiveStatus, number>, listed: readonly string[] = []): {
+/**
+ * The tooltip of the status bar button: only what the owner has to look at, waiting rows first and
+ * then finished ones not opened yet, one `• environment · name · age` line each (at most 10), and
+ * the number of working ones at the bottom. The bullet keeps the lines apart if Orca shows the
+ * tooltip on one line.
+ */
+export function tooltipText(snapshot: FocusSnapshot, now: number): string {
+  const names = new Map(snapshot.environments.map((s) => [s.id, s.name]))
+  const order = ['input', 'done']
+  const rows = watchedItems(snapshot)
+    .filter((i) => order.includes(i.status))
+    .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.since - a.since)
+  const lines = rows.slice(0, TOOLTIP_ROWS).map((i) => {
+    const where = i.bot ? '봇' : (names.get(i.env) ?? i.env)
+    return `• ${where} · ${i.title}${i.since > 0 ? ` · ${ago(i.since, now)}` : ''}`
+  })
+  if (rows.length > TOOLTIP_ROWS) lines.push(`• +${rows.length - TOOLTIP_ROWS}`)
+  if (lines.length === 0) lines.push('확인할 것 없음')
+  if (snapshot.counts.working > 0) lines.push(`작업 중 ${snapshot.counts.working}`)
+  return lines.join('\n')
+}
+
+export function statusBarText(counts: Record<LiveStatus, number>, tooltip: string): {
   text: string
   tone: 'neutral' | 'accent' | 'success' | 'warning'
   tooltip: string
@@ -117,9 +140,6 @@ export function statusBarText(counts: Record<LiveStatus, number>, listed: readon
   if (counts.input) parts.push(`기다림 ${counts.input}`)
   if (counts.done) parts.push(`완료 ${counts.done}`)
   const tone = counts.input ? 'warning' : counts.done ? 'success' : counts.working ? 'accent' : 'neutral'
-  const head = `Focus: ${counts.working} working, ${counts.input} waiting for you, ${counts.done} finished (not opened)`
-  const more = listed.length > TOOLTIP_ROWS ? [`+${listed.length - TOOLTIP_ROWS}`] : []
-  const tooltip = [head, ...listed.slice(0, TOOLTIP_ROWS), ...more, 'Press to show the panel.'].join('\n')
   return { text: parts.length ? `Focus ● ${parts.join(' · ')}` : 'Focus', tone, tooltip }
 }
 
@@ -218,7 +238,11 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     if (!remoteRead) await readRemote()
     const settings = await readSettings(orca)
     const now = Date.now()
-    const sources = [...(await localSources()), ...remote.sources]
+    const mascots = parseMascots(settings.botMascots)
+    // A bot on this machine names its own mascot (bot.json); the others get one from the name table.
+    const sources = [...(await localSources()), ...remote.sources].map((s) =>
+      s.bot && !s.avatar ? { ...s, avatar: mascotByName(mascots, s.ws.name) } : s
+    )
     const envs: EnvMeta[] = [{ id: LOCAL_ENV, name: LOCAL_ENV, error: null }, ...remote.envs]
 
     const raw = new Map<string, LiveStatus | null>()
@@ -266,7 +290,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     snapshot = next
     if (!changed) return
     orca.panels.post('focus.changed', next)
-    const bar = statusBarText(next.counts, tooltipLines(next))
+    const bar = statusBarText(next.counts, tooltipText(next, Date.now()))
     const shown = JSON.stringify(bar)
     if (shown === lastBar) return
     lastBar = shown

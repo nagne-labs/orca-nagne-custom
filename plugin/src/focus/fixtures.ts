@@ -257,11 +257,11 @@ export const showcase: FocusSnapshot = {
     }
   ],
   bots: {
-    pinned: [item('sb1', '👑 Lead bot', 'working', { bot: true, pinned: true, summary: 'Morning report', since: NOW - 8 * min, avatar: 'assets/mascots/H1.png' })],
+    pinned: [item('sb1', '👑 Lead bot', 'working', { bot: true, pinned: true, summary: 'Morning report', since: NOW - 8 * min, avatar: 'assets/mascots/H1.webp' })],
     folded: [
-      item('sb2', '비서', 'idle', { bot: true, agent: null, since: NOW - 5 * 60 * min, avatar: 'assets/mascots/P3.png' }),
-      item('sb3', '감사봇', 'idle', { bot: true, agent: null, since: NOW - 2 * day, avatar: 'assets/mascots/N1.png' }),
-      item('sb4', '유튜브봇', 'idle', { bot: true, agent: null, since: NOW - 8 * day, avatar: 'assets/mascots/L2.png' })
+      item('sb2', '비서', 'idle', { bot: true, agent: null, since: NOW - 5 * 60 * min, avatar: 'assets/mascots/P3.webp' }),
+      item('sb3', '감사봇', 'idle', { bot: true, agent: null, since: NOW - 2 * day, avatar: 'assets/mascots/N1.webp' }),
+      item('sb4', '유튜브봇', 'idle', { bot: true, agent: null, since: NOW - 8 * day, avatar: 'assets/mascots/L2.webp' })
     ]
   },
   counts: { working: 4, input: 1, done: 1, seen: 0 },

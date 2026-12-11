@@ -245,3 +245,17 @@ test('the fold header is the smallest muted text, not a full-size title', async 
   assert.equal(header.props.size, 'xs')
   assert.equal(header.props.muted, true)
 })
+
+test('a bot with a mascot shows the picture; one without shows its initial', async () => {
+  const lead = threeEnvironments.bots.pinned[0]!
+  const bots = {
+    pinned: [{ ...lead, name: '👑 Bob-bot', title: '👑 Bob-bot', avatar: 'assets/mascots/H1.webp' }],
+    folded: [{ ...lead, id: 'nb', name: '새봇', title: '새봇', avatar: null, pinned: false }]
+  }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, bots }), locale: 'en' })
+  assert.deepEqual(panel.findAll({ type: 'Image' }).map((i) => i.props.src), ['assets/mascots/H1.webp'])
+  assert.equal(panelModule.initialOf('새봇'), '새')
+  assert.equal(panelModule.initialOf('👑 Bob-bot'), 'B')
+  assert.equal(panelModule.initialOf('x봇'), 'X')
+  assert.equal(panelModule.initialOf('👑'), '?')
+})

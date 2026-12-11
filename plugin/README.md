@@ -54,10 +54,11 @@ is listed; everything quiet folds away.
 - **Stars keep rows on top.** Every row has an outline star; a kept row shows a yellow ⭐. A starred workspace is always listed at the top
   of its section, quiet or not; a starred bot is listed outside the bot fold. Starred rows count
   toward the status bar like live ones.
-- **Bots fold, with their pictures.** `Bots N` holds every bot that is not starred. A bot whose
-  `bot.json` names one of Orca's mascots shows it, small, before its name, as Orca's left sidebar
-  does (see Install for the one-time copy); bots on a paired server have no picture, since their
-  `bot.json` is on that machine. Folded bots do not count toward the status bar.
+- **Bots fold, with their pictures.** `Bots N` holds every bot that is not starred. A bot on this
+  machine whose `bot.json` names one of Orca's mascots shows it before its name. A bot of a paired server
+  cannot be read from here, so its picture comes from the `Bot mascots` setting (`bot name = H1`, the
+  six default lines are the owner's bots); a bot with no line shows its initial. The 20 mascot files are
+  in `assets/mascots` (MIT, from stablyai/orca; see its LICENSE). Folded bots do not count toward the status bar.
 - **Rows read `project · workspace`**, so several `main` checkouts are told apart. Each row has
   its status, the agent's task or tab title, and its age. Press a row to open the workspace.
 - **Notifies** through the status bar item `Focus`: warning color when an agent needs you, success
@@ -70,6 +71,7 @@ is listed; everything quiet folds away.
 | --- | --- | --- |
 | Environment names | empty | One per line, `environment = name`, in the order to list them. `local` is this machine; a paired server goes by its id or name (`orca environment list`). The pencil button beside a section's title edits the same text. |
 | Include paired Orca servers | on | Reads each paired server once a minute. Off: only this machine. |
+| Bot mascots | six default lines | One per line: `bot name = code` (a letter and a digit such as `H1`; `assets/mascots`). For bots of paired servers, whose `bot.json` cannot be read; no line: initial. |
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
 | Fold quiet workspaces after this many days | 3 | Newer quiet workspaces are listed; older ones fold. 0 folds every quiet workspace. |
 | Keep a finished row after opening it (minutes) | 0 | How long a done row lingers (as `Seen`) after you open it. |
@@ -139,15 +141,6 @@ orca plugin install "$PWD/orca-nagne-custom/plugin"                  # prints th
 orca plugin install "$PWD/orca-nagne-custom/plugin" --approve <fingerprint printed above>
 ```
 
-Bot pictures are Orca's own mascots, which this repository does not carry. After installing, and
-again after each Orca update, copy them from the Orca on this Mac and reinstall (macOS only; it
-uses `sips`):
-
-```sh
-node plugin/scripts/mascots.mjs                 # writes plugin/assets/mascots/*.png (gitignored)
-orca plugin update local.nagne-custom
-```
-
 Open the panel: the `Focus` icon (activity) in the right sidebar, or
 
 ```sh
@@ -191,7 +184,7 @@ src/focus/              the Focus panel
   worker.ts             reads Orca, keeps state, posts to the panel, colors the status bar
   panel.tsx             the components panel
   panel.check.ts        scenarios for `orca plugin check`
-scripts/mascots.mjs     copies Orca's bot mascots into assets/mascots (not committed)
+assets/mascots/        Orca's bot mascots, 20 .webp files and their MIT LICENSE
 ```
 
 To add another customization, add `src/<feature>/`, register it in `src/worker.ts`, and add its
