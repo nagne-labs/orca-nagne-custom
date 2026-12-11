@@ -361,7 +361,7 @@ export function buildSnapshot(input: {
     sections.set(env.id, {
       id: env.id,
       name: envName(env, options.labels, options.localName),
-      orcaName: env.id === LOCAL_ENV ? undefined : env.name,
+      ...(env.id === LOCAL_ENV ? {} : { orcaName: env.name }),
       here: env.id === LOCAL_ENV,
       error: env.error,
       pinned: [],

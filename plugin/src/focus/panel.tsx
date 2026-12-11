@@ -360,7 +360,7 @@ function Environment({ section, foldDays }: { section: EnvSection; foldDays: num
           <IconButton icon="close" label={labels.cancel} tooltip={labels.cancel} variant="ghost" size="sm" onPress={() => set(editing, null)} />
         </Row>
       ) : (
-        <Row gap="xs" align="center">
+        <Row gap="xs" align="start">
           <Box grow shrink minWidth={0}>
             {heading}
           </Box>

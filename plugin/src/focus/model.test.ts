@@ -315,3 +315,16 @@ describe('writing an environment name', () => {
     assert.deepEqual(parseEnvLabels(text), [{ key: 'local', label: '🏢 회사' }, { key: 'e-1', label: '🏠 집' }])
   })
 })
+
+test('a snapshot survives JSON unchanged: no undefined values for Orca to refuse', () => {
+  const snap = buildSnapshot({
+    envs: [{ id: LOCAL_ENV, name: LOCAL_ENV, error: null }, { id: 'e-1', name: 'orca-Work', error: null }],
+    sources: [],
+    live: new Map(),
+    seen: {},
+    pins: [],
+    options: { seenLingerMinutes: 0, foldDays: 3, labels: [], localName: 'This PC' },
+    now: 1
+  } as never)
+  assert.deepEqual(JSON.parse(JSON.stringify(snap)), snap)
+})

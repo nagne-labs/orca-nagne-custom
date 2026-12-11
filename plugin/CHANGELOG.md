@@ -14,6 +14,9 @@ Focus panel plugin (`local.nagne-custom`). Newest first.
   `setEnvLabel()` in `src/focus/model.ts` replaces only that environment's line (keyed by `local`,
   the environment id, or Orca's name for it; case ignored), keeps every other line, comment and
   the order, and removes the line for an empty name. `EnvSection.orcaName` carries Orca's name.
+- `EnvSection.orcaName` is left out for this machine instead of set to `undefined`: with an
+  `undefined` property Orca answered `focus.list answered with a non-JSON value` and the panel
+  showed it as an error (seen once during the 0.5.0 install). Test: snapshot survives JSON unchanged.
 - After saving the panel asks the worker for a fresh list, so the new name shows at once.
 - Tests: `model.test.ts` (`setEnvLabel`: add, replace in place, empty removes, other names and
   comments kept, Orca-name key replaced by id key, round trip through `parseEnvLabels`) and
@@ -23,7 +26,7 @@ Focus panel plugin (`local.nagne-custom`). Newest first.
 ### Known limits
 
 - Esc does not cancel: Orca's `Input` has no key handler, so use the close button.
-- Orca's `Collapsible` title cannot hold a button, so the pencil sits beside the section header.
+- Orca's `Collapsible` title cannot hold a button, so the pencil sits beside the whole section, top-aligned with its title; the rows inside are about one button narrower.
 - Editing a name in Settings while the field is open does not update the field until it is opened
   again.
 
