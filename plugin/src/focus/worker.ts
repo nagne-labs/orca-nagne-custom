@@ -166,8 +166,6 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   let snapshot: FocusSnapshot | null = null
   /** Row id -> environment, for `focus.open`. */
   let envOf = new Map<string, string>()
-  /** Ids of the rows no press can open (folder workspaces of a paired server). */
-  let closedIds = new Set<string>()
   let previousDone = new Set<string>()
   let previousBusy = new Set<string>()
   let seen: SeenMemory = {}
@@ -303,7 +301,6 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     }
     const items = allItems(next)
     envOf = new Map(items.map((item) => [item.id, item.env]))
-    closedIds = new Set(items.filter((i) => !i.openable).map((i) => i.id))
     previousDone = new Set(items.filter((i) => i.status === 'done').map((i) => i.id))
     await orca.storage.set(STATE_KEY, { seen, done: [...previousDone], busy: [...previousBusy], finished })
     return next
@@ -333,8 +330,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   let lastJumps = ''
 
   async function updateJumpButtons(next: FocusSnapshot): Promise<void> {
-    // Only rows a press can open get a button of their own (the tooltip still lists the others).
-    targets = attentionRows(next).filter((i) => i.openable).slice(0, JUMP_BUTTONS)
+    targets = attentionRows(next).slice(0, JUMP_BUTTONS)
     const shown = JSON.stringify(targets.map((t) => [t.id, t.status, t.title]))
     if (shown === lastJumps) return
     lastJumps = shown
@@ -351,15 +347,25 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     )
   }
 
-  /** Shows a workspace in Orca: here with `workspace.open`, on a paired server through the CLI. */
-  async function go(item: FocusItem): Promise<string> {
-    if (!item.openable) return 'not openable from here'
-    finished = acknowledge(finished, item.id)
-    if (item.env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: item.id })
-    else if (deps.remote) await deps.remote.open(item.env, selectorOf(item.env, item.id), (await readSettings(orca)).orcaCli)
-    else return 'not available here'
+  /**
+   * Shows a row's workspace in this Orca window, as clicking it in the sidebar does; false when it cannot.
+   * A row of this machine, and a folder workspace of a paired server (a bot's home), go to `workspace.open`:
+   * the paired one by its own `folder:<id>`, which `workspace.list` does not list but the window opens
+   * (checked on Orca 1.4.304, host API 1.10: a home-Mac bot opened in the company window). A worktree of a
+   * paired server goes through the CLI (`worktree activate --environment`), which cannot activate folders.
+   */
+  async function openRow(env: string, id: string): Promise<boolean> {
+    finished = acknowledge(finished, id)
+    const selector = env === LOCAL_ENV ? id : selectorOf(env, id)
+    if (env === LOCAL_ENV || selector.startsWith('folder:')) await orca.host.call('workspace.open', { workspaceId: selector })
+    else if (deps.remote) await deps.remote.open(env, selector, (await readSettings(orca)).orcaCli)
+    else return false
     soon()
-    return item.title
+    return true
+  }
+
+  async function go(item: FocusItem): Promise<string> {
+    return (await openRow(item.env, item.id)) ? item.title : 'not available here'
   }
   const goCommands = Array.from({ length: JUMP_BUTTONS }, (_, n) =>
     orca.commands.register(`focus.go${n + 1}`, async () => {
@@ -422,15 +428,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
 
   orca.panels.handle('focus.open', async ({ id }) => {
     await load()
-    // A folder workspace of a paired server (a bot's home) cannot be opened from here: nothing is done.
-    if (closedIds.has(id)) return { opened: false }
-    finished = acknowledge(finished, id)
-    const env = envOf.get(id) ?? LOCAL_ENV
-    if (env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: id })
-    else if (deps.remote) await deps.remote.open(env, selectorOf(env, id), (await readSettings(orca)).orcaCli)
-    else return { opened: false }
-    soon()
-    return { opened: true }
+    return { opened: await openRow(envOf.get(id) ?? LOCAL_ENV, id) }
   })
   orca.panels.handle('focus.pin', async ({ id, pinned }) => {
     await load()

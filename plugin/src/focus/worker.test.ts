@@ -468,28 +468,33 @@ test('the last snapshot is kept in plugin storage', async () => {
   assert.ok(stored && Array.isArray(stored.environments))
 })
 
-test('a folder workspace of a paired server (a bot home) cannot be pressed: nothing is opened, nothing is said', async () => {
+test('a folder workspace of a paired server (a bot home) opens with workspace.open and its own folder id, not the CLI', async () => {
   const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
   const host = await start({ remote })
   const snap = await fresh()
   const folder = snap.bots.folded[0]!
   assert.ok(folder.id.startsWith('e-work folder:'))
-  assert.equal(folder.openable, false)
-  assert.deepEqual(await worker!.request('focus.open', { id: folder.id }), { opened: false })
+  assert.deepEqual(await worker!.request('focus.open', { id: folder.id }), { opened: true })
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: folder.id.slice('e-work '.length) }])
   assert.deepEqual(opened, [])
-  assert.equal(host.callsOf('workspace.open').length, 0)
-  // An ordinary workspace of the same server is still pressable.
+  // An ordinary worktree of the same server still goes through the CLI.
   const work = snap.environments[1]!.active[0]!
-  assert.equal(work.openable, true)
   assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: true })
+  assert.deepEqual(opened, [['e-work', work.id.slice('e-work '.length)]])
+  assert.equal(host.callsOf('workspace.open').length, 1)
 })
 
-test('status bar buttons skip rows that cannot be opened', async () => {
-  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+test('a bot of a paired server gets a status bar button, which opens its folder', async () => {
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
   const host = await start({ remote })
+  await focus('elsewhere')
+  const bot = (await fresh()).bots.folded[0]!
+  await worker!.request('focus.pin', { id: bot.id, pinned: true })
   await fresh()
-  await worker!.request('focus.pin', { id: (await fresh()).bots.folded[0]!.id, pinned: true })
-  await fresh()
-  const texts = (host.callsOf('statusBar.update') as unknown as { id: string; text?: string }[]).filter((u) => u.id.startsWith('focus-') && u.text).map((u) => u.text)
-  assert.ok(texts.every((t) => !t!.includes('Lead bot')))
+  const updates = host.callsOf('statusBar.update') as unknown as { id: string; text?: string; visible?: boolean }[]
+  const n = ['focus-1', 'focus-2', 'focus-3'].findIndex((id) => updates.filter((u) => u.id === id).at(-1)?.text?.includes('Lead bot'))
+  assert.notEqual(n, -1)
+  await worker!.command(`focus.go${n + 1}`)
+  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: bot.id.slice('e-work '.length) })
+  assert.deepEqual(opened, [])
 })

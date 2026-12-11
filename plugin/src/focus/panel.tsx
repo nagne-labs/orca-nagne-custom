@@ -296,19 +296,11 @@ function StarRow({ item }: { item: FocusItem }) {
   return (
     <Row gap="xs" align="start">
       <Box grow shrink minWidth={0}>
-        {item.openable ? (
-          <List label={item.title}>
-            <ListItem current={item.id === read(focused)} onPress={() => open(item)}>
-              <Line item={item} />
-            </ListItem>
-          </List>
-        ) : (
-          // Not pressable (a folder workspace of a paired server cannot be opened from here): the same
-          // line, status and age included, with no list item to press.
-          <Box paddingX="sm" paddingY="xs">
+        <List label={item.title}>
+          <ListItem current={item.id === read(focused)} onPress={() => open(item)}>
             <Line item={item} />
-          </Box>
-        )}
+          </ListItem>
+        </List>
       </Box>
       {/* Orca's buttons draw in one color whatever their tone, and a text star is tiny, so a kept row
           shows a yellow star emoji in a pressable cell; the others show the outline star icon. */}
@@ -416,7 +408,8 @@ function Environment({ section }: { section: EnvSection }) {
           <Box grow shrink minWidth={0}>
             {heading}
           </Box>
-          <IconButton icon="edit" label={labels.rename(section.name)} tooltip={labels.rename(section.name)} variant="ghost" size="sm" onPress={() => startRename(section)} />
+          {/* xs: a 12 px pencil in a 24 px button, the smallest Orca draws (sm is 16 in 32); the owner asked for half. */}
+          <IconButton icon="edit" label={labels.rename(section.name)} tooltip={labels.rename(section.name)} variant="ghost" size="xs" onPress={() => startRename(section)} />
         </Row>
       )}
     </Stack>

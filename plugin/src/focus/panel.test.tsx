@@ -296,13 +296,13 @@ test('the refresh button turns into a spinner while the read is under way, then 
   assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
 })
 
-test('a row that cannot be opened keeps its title, status and age but is not pressable', async () => {
+test('a bot row of a paired server is pressable and asks the worker to open it', async () => {
   const base = threeEnvironments.environments[0]!.active[1]!
-  const closed = { ...base, id: 'e-home folder:1', title: '👑 Home bot', name: 'Home bot', openable: false }
-  const env = { ...threeEnvironments.environments[0]!, active: [closed, base] }
-  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, environments: [env, ...threeEnvironments.environments.slice(1)] }), locale: 'en' })
-  assert.ok(panel.find({ text: /Home bot/ }))
-  assert.equal(panel.find({ role: 'button', text: /Home bot/ }), null)
-  assert.ok(panel.find({ role: 'button', text: /Fix login redirect/ }))
+  const bot = { ...base, id: 'e-home folder:1', title: '👑 Home bot', name: 'Home bot', bot: true }
+  const env = { ...threeEnvironments.environments[0]!, active: [bot, base] }
+  const log = { opened: [] as string[], pins: [] as [string, boolean][] }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, environments: [env, ...threeEnvironments.environments.slice(1)] }, log), locale: 'en' })
+  await panel.press({ role: 'button', text: /Home bot/ })
+  assert.deepEqual(log.opened, ['e-home folder:1'])
 })
 

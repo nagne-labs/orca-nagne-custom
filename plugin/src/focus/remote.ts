@@ -1,7 +1,8 @@
 // Paired Orca environments (the "회사" or "맥북" Orca this one is paired with). The plugin API's
 // `workspace.list` returns only this Orca's own workspaces (checked on Orca 1.4.304), so these are
 // read through the Orca CLI, which reaches a paired server with `--environment`. Drop this file
-// when `workspace.list` starts returning `runtime:` hosts.
+// when `workspace.list` starts returning `runtime:` hosts. (A paired server's folder workspace is opened
+// with `workspace.open` and its `folder:<id>`, not here: the CLI cannot activate folders.)
 import { execFile } from 'node:child_process'
 import type { AgentRow, EnvMeta, Source, WorkspaceRow } from './model'
 
@@ -10,7 +11,7 @@ export type RemoteRead = { envs: EnvMeta[]; sources: Source[] }
 export interface RemoteSource {
   /** Every paired environment with its workspaces; an unreachable one comes back with `error`. */
   read(cli?: string): Promise<RemoteRead>
-  /** Asks Orca to show a workspace of a paired environment. */
+  /** Asks Orca to show a worktree of a paired environment (not a folder workspace: the CLI refuses those). */
   open(envId: string, selector: string, cli?: string): Promise<void>
   /** Shows this plugin's Focus panel in Orca's right sidebar; opening it twice leaves it open. */
   showPanel(cli?: string): Promise<void>

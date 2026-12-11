@@ -2,6 +2,37 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.7.5
+
+### Fixed: a bot row of another computer opens that bot in this window again
+
+- Symptom (owner, after installing 0.7.4 on the company PC): "우측 포커스 플러그인 봇 누르면 이동 안하네?" Pressing a
+  home-Mac bot row (👑 Bob-bot, 비서, 감사봇, 유튜브봇, 야귀봇, X봇) in the company window should switch that window
+  to the bot, as the sidebar does.
+- Investigated on the company PC (Orca 1.4.304, host API 1.10) with a throwaway development plugin:
+  `workspace.list` still returns only this PC's rows (13, all `hostId: local`, no `runtime:` row; Orca's handler
+  asks only the local runtime for `worktree.list`, `repo.list` and `folderWorkspace.list`). But `workspace.open`
+  with a home-Mac bot's own `folder:<id>` (the id `orca worktree ps --environment` gives) answered
+  `{ opened: true }`, and the company window really went to 비서 and back to Bob-bot (window captures). Orca hands a
+  `folder:` id straight to the window (`open-folder-workspace`), which knows the paired server's folders. 0.7.3's
+  "workspace.open cannot open a paired server's bot folder" was never tried and was wrong.
+- Fix: `openRow()` in `src/focus/worker.ts` (used by the panel's `focus.open` and the status bar buttons) opens a
+  paired server's folder workspace with `workspace.open` and the `folder:<id>` part of the row id; a paired
+  worktree still goes through `orca worktree activate --environment`, and this PC's rows as before.
+  `FocusItem.openable` and the unpressable row of 0.7.4 are removed (`src/focus/model.ts`, `src/focus/panel.tsx`),
+  so bot rows are pressable again, in the fold too, and can get a status bar button. No note is shown.
+- Tests: `worker.test.ts` (a paired bot opens with `workspace.open` and its folder id, no CLI call; a paired
+  worktree still uses the CLI; a paired bot gets a status bar button that opens it), `panel.test.tsx` (a paired
+  bot row is a button and sends `focus.open`). All three fail on 0.7.4.
+
+### Changed: the rename pencil is smaller
+
+- Owner: "연필 아이콘 크기 50%로 수정".
+- The pencil next to each section name was `IconButton size="sm"`: a 16 px icon in a 32 px button. Orca's
+  IconButton sizes are only `xs`, `sm` and `md` (`xs` = 12 px icon in 24 px, `sm` = 16 in 32, `md` = 16 in 36, from
+  Orca 1.4.304's button styles), so exactly half (8 px in 16) is not available; it is now `xs`, the smallest,
+  75% of before. The save and cancel buttons while renaming are unchanged.
+
 ## 0.7.4
 
 ### Changed: rows of another computer's folders are not pressable, and say nothing
