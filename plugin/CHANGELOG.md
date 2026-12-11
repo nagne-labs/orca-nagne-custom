@@ -2,6 +2,39 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.7.6
+
+### 고침: 새로고침을 눌러도 패널이 움직이지 않음
+
+- 증상(오너, 12/11): Focus 패널의 새로고침 버튼을 누르면 패널 전체가 위아래로 들썩인다. 바라는 것은 배치는 그대로이고
+  새로고침 버튼 아이콘만 도는 것.
+- 원인: `src/focus/panel.tsx`의 머리줄이 새로고침 중에는 새로고침 버튼(`IconButton size="sm"`, 32 px 정사각형)을 빼고
+  그 자리에 `<Spinner label="불러오는 중…" />`를 넣었다. Orca의 Spinner는 16 px 원과 글자 "불러오는 중…"을 한 줄로
+  그리므로 머리줄 높이가 32 px에서 약 20 px로 줄고 오른쪽 폭도 바뀌었다. 그래서 그 아래 모든 줄이 위로 올라갔다가
+  새로고침이 끝나면 다시 내려왔다. 줄 목록 자체는 새로고침 동안에도 그대로 남아 있었다(지우고 다시 채우지 않음).
+- 고침: 버튼과 스피너를 같은 32 × 32 px 칸(`REFRESH_SLOT`) 안에 두고, 새로고침 중에는 그 칸 안의 그림만 도는
+  스피너로 바뀐다. 스피너의 글자는 화면에 보이지 않고 화면 읽기 프로그램에만 전해진다(`labelHidden`). 머리줄 높이와
+  줄 위치는 새로고침 전, 도중, 후에 같다. 새 글자, 띠, 빈 틀은 없다.
+- 한계: 이 패널은 Orca의 components 방식이라 플러그인이 CSS를 쓸 수 없고, `IconButton`에는 아이콘을 돌리는 속성이
+  없다(Orca 1.4.304). 그래서 도는 것은 새로고침 화살표 자체가 아니라 같은 자리, 같은 크기의 Orca 기본 스피너(0.7.x와
+  같은 부드러운 회전)다.
+- 테스트: `panel.test.tsx`의 "a refresh keeps the rows and the header size; only the button glyph turns" — 새로고침
+  도중에도 줄이 같은 순서로 남아 있고, 스피너가 버튼과 같은 32 px 칸에 글자 없이 들어가는지 본다. 0.7.5 코드에서는
+  실패한다.
+
+### 조사만 함: 다른 기기 구역의 프로젝트 줄을 눌러도 이 창이 그 작업공간으로 가지 않음
+
+- 증상(오너, 12/11): 회사 PC에서 "집" 구역의 프로젝트(워크트리) 줄을 누르면 아무 일도 일어나지 않는다. 봇(폴더) 줄은
+  0.7.5부터 이 창에서 열린다.
+- 원인: `src/focus/worker.ts`의 `openRow()`는 다른 기기의 워크트리 줄을 `orca worktree activate --environment <기기>`
+  (`src/focus/remote.ts`의 `open`)로 연다. Orca CLI는 이 요청에 `navigation: 'host'`를 붙이므로, 화면이 바뀌는 곳은
+  지금 보고 있는 창이 아니라 그 기기(예: 집 Mac)의 Orca 창이다.
+- 플러그인이 쓸 수 있는 `workspace.open`으로 이 창에서 여는 길도 실제로 시도했다. 집 Mac에서 임시 개발 플러그인으로
+  맥북 워크트리 id(`<repoId>::<경로>`와 `identity:wt2:…` 둘 다)를 넘기자 Orca가 `action_failed`,
+  "no workspace has this id"로 거절했다. Orca 1.4.304의 `workspace.open`은 폴더가 아닌 id를 이 기기의 런타임에만
+  물어보기 때문이다. 다른 기기 워크트리를 이 창에서 여는 플러그인 API가 아직 없으므로 이번 판에서는 동작을 바꾸지
+  않았다.
+
 ## 0.7.5
 
 ### Fixed: a bot row of another computer opens that bot in this window again
