@@ -1,5 +1,6 @@
 import { assert, describe, test } from 'orca/testing'
 import { psResult } from './fixtures'
+import { desktopClientPath, type RevealTarget } from './desktop'
 import { liveStatus, summaryOf } from './model'
 import { createCliRemote, PANEL_PLUGIN, remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
 
@@ -74,6 +75,56 @@ describe('finding the Orca CLI', () => {
     assert.equal(resolveCli('C:\\tools\\node', 'win32'), 'orca')
     assert.equal(resolveCli('/usr/bin/node', 'darwin'), 'orca')
     assert.equal(resolveCli('/usr/bin/node', 'linux'), 'orca')
+  })
+})
+
+describe('paired workspace navigation', () => {
+  const source = sourcesFromPs('work / pc', psResult)[2]!
+  const worktreeId = source.worktreeId!
+
+  test('the desktop client comes from the running macOS or Windows app', () => {
+    const client = 'app.asar.unpacked/out/cli/runtime/client.js'
+    assert.equal(desktopClientPath('/Applications/Orca.app/Contents/MacOS/Orca', 'darwin'),
+      '/Applications/Orca.app/Contents/Resources/' + client)
+    assert.equal(desktopClientPath('C:\\Program Files\\Orca\\Orca.exe', 'win32'),
+      'C:/Program Files/Orca/resources/' + client)
+    assert.equal(desktopClientPath('C:\\bin\\node.exe', 'win32'), null)
+    assert.equal(desktopClientPath('/usr/bin/node', 'darwin'), null)
+  })
+
+  test('uses the current agent pane over an unrelated shell and skips orphaned panes', async () => {
+    const calls: RevealTarget[] = []
+    const remote = createCliRemote('default', async (cli, args) => {
+      assert.equal(cli, 'custom CLI')
+      assert.deepEqual(args, ['terminal', 'list', '--environment', source.env, '--worktree', 'identity:wt2:local:5e21'])
+      return { terminals: [
+        { worktreeId, handle: 'term_1', tabId: 'orphan', orphaned: true },
+        { worktreeId, handle: 'term_2', tabId: 'other', connected: true },
+        { worktreeId, handle: 'term_1', tabId: 'agent', leafId: 'split', connected: true }
+      ] }
+    }, async (target) => { calls.push(target); return true })
+    assert.equal(await remote.open!(source, 'custom CLI', () => true), true)
+    assert.deepEqual(calls, [{ executionHostId: 'runtime:work%20%2F%20pc', worktreeId, tabId: 'agent', leafId: 'split' }])
+  })
+
+  test('an empty inventory requests just the workspace and honors a desktop refusal', async () => {
+    const calls: RevealTarget[] = []
+    const remote = createCliRemote('orca', async () => ({ terminals: [] }), async (target) => {
+      calls.push(target)
+      return false
+    })
+    assert.equal(await remote.open!(source, '', () => true), false)
+    assert.deepEqual(calls, [{ executionHostId: 'runtime:work%20%2F%20pc', worktreeId, tabId: 'focus:workspace-only' }])
+  })
+
+  test('a lost connection, incomplete result or changed worktree never moves the desktop', async () => {
+    for (const result of [null, {}, { terminals: [{ worktreeId: 'wrong', tabId: 'tab' }] }]) {
+      const remote = createCliRemote('orca', async () => {
+        if (!result) throw new Error('offline')
+        return result
+      }, async () => { throw new Error('unexpected navigation') })
+      await assert.rejects(remote.open!(source, '', () => true), /offline|workspace changed/)
+    }
   })
 })
 

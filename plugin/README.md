@@ -36,12 +36,12 @@ is listed; everything quiet folds away.
   초록, 작업 중은 강조색입니다. 입력 대기와 완료 데스크톱 알림은 각각 설정에서 켤 수 있습니다(기본 꺼짐).
 - **바로가기**는 하단 `Focus` 옆에 입력 필요, 완료, 작업 중 순서로 최대 3개가 표시됩니다.
   설정의 `Status bar workspace shortcuts`에서 0~3개를 선택합니다. 0이면 합계만 남습니다.
-  다른 기기의 프로젝트는 합계와 툴팁에서 볼 수 있고, 이 창에서 열 수 있는 고정 봇은 바로가기에도 나옵니다.
+  다른 기기의 프로젝트도 패널이나 바로가기에서 누르면 지금 쓰는 Orca 창에 열립니다. 상대 기기의 화면은 유지됩니다.
 - **환경 이름**: 구역 머리 옆 연필 버튼을 눌러 바로 고칩니다(Enter 저장, 비우면 기본 이름). 같은 값이
   설정 → Environment names에 `local = 🏠 집`, `orca-Work = 🏢 회사`처럼 한 줄씩 저장되므로 설정 화면에서
   고쳐도 됩니다. `local`은 이 컴퓨터이고, 적은 순서대로 나옵니다.
 - **한계**: 페어링한 서버는 플러그인 API에 나오지 않아 Orca CLI로 1분마다 읽습니다. 그래서 이
-  Mac보다 최대 1분 늦고, 그쪽 완료 표시는 패널에서 행을 누르거나 일괄 확인하면 지워집니다.
+  Mac보다 최대 1분 늦고, 그쪽 완료 표시는 Focus에서 작업공간을 열거나 일괄 확인하면 지워집니다.
 
 ## Focus panel
 
@@ -110,9 +110,9 @@ orca-Laptop = 💻 맥북
 
 Up to three buttons beside `Focus` open workspaces in this window. Requests for input (`!`) come
 first, followed by unseen completions (`✓`) and running agents (`●`). Hover over a button to see
-the machine and full workspace title. Paired worktrees still count toward the totals and appear in
-the Focus tooltip. They leave the shortcut slots available for local workspaces and paired folders
-such as starred bots. A hidden slot's command (`focus.go1` through `focus.go3`) has no target.
+the machine and full workspace title. Paired worktrees and starred bots use the same shortcuts.
+Selecting a paired row or shortcut switches this desktop and leaves the other computer's screen
+in place. A hidden slot's command (`focus.go1` through `focus.go3`) has no target.
 
 The status bar item shows `Focus ● 작업 N · 기다림 M · 완료 K` over all environments and brings the
 panel back when pressed. The same action is the command `Focus: show the panel` (`focus.show`),
@@ -141,13 +141,13 @@ Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
   sidebar, so Back from the bot goes one place further back than the screen you came from (read
   from Orca 1.4.304's code). The CLI cannot open folder workspaces either, so the plugin cannot
   work around it; it needs a fix in Orca.
-- **A worktree row of a paired server does not open.** Pressing it changes no window; the panel shows
-  a short note for a few seconds. Orca 1.4.304's `workspace.open` refuses those ids ("no workspace has
-  this id"), and the CLI's `worktree activate --environment` would change the other machine's window
-  instead (stablyai/orca#51917). A folder workspace (a bot's home) of a paired server does open in this
-  window, through `workspace.open` with its `folder:<id>`.
-- **A `Done` mark on a paired server** clears when you press its row, mark it as seen or its agent starts again.
-  Orca reports the focused workspace only for this machine.
+- **Paired navigation depends on Orca's desktop client.** Focus prefers a host-qualified workspace
+  from `workspace.list`. On Orca 1.4.305 it reads the paired terminal list at click time and calls
+  `terminal.reveal` on the current desktop with the paired host and worktree ids. For an empty
+  workspace it relies on Orca activating the workspace before looking up a tab. These internal
+  interfaces can change with Orca updates. Paired folder workspaces use `workspace.open` directly.
+- **A `Done` mark on a paired server** clears when you open it through Focus, mark it as seen or its
+  agent starts again. A failed switch keeps the mark.
 - **A stop is noticed only while Orca runs.** The mark is set when the worker sees a busy
   workspace go quiet, so work that ends while Orca is closed is not marked.
 - **Automations inside your own workspaces**: an automation that runs in one of your project
@@ -188,8 +188,8 @@ orca plugin open <publisher>.nagne-custom --panel focus   # e.g. local.nagne-cus
 events and task titles), `workspace:write` (only `workspace.open`, to jump to a row),
 `storage:own` (remember what finished and which rows are starred), `settings:own`,
 `notifications:show` (only when the setting is on). As a trusted worker it also runs the Orca CLI
-bundled with Orca to read paired servers and show the Focus panel, and reads each local
-bot's `bot.json` for its picture.
+bundled with Orca to read paired servers and show the Focus panel, uses the running app's bundled
+client for local desktop navigation, and reads each local bot's `bot.json` for its picture.
 
 ## Develop
 
@@ -215,6 +215,7 @@ src/node-builtins.d.ts  the few Node built-ins the worker uses, typed by hand (n
 src/focus/              the Focus panel
   model.ts              pure rules: status, finished and seen memory, sections, bots (model.test.ts)
   remote.ts             paired Orca servers, read through the Orca CLI (remote.test.ts)
+  desktop.ts            reveal a paired workspace in this Orca window
   avatar.ts             a bot's picture from its bot.json (avatar.test.ts)
   worker.ts             reads Orca, keeps state, posts to the panel, colors the status bar
   panel.tsx             the components panel

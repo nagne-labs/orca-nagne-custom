@@ -446,8 +446,7 @@ test('a bot row of a paired server is pressable and asks the worker to open it',
   assert.deepEqual(log.opened, ['e-home folder:1'])
 })
 
-
-test("pressing another computer's worktree row opens nothing and shows a short notice", async () => {
+for (const locale of ['ko', 'en']) test(`paired clicks send their full row id without an availability notice (${locale})`, async () => {
   const work = threeEnvironments.environments[1]!
   const row = { ...work.older[0]!, status: 'working' as const }
   const snapshot = { ...threeEnvironments, environments: threeEnvironments.environments.map((s) => (s === work ? { ...work, active: [row], older: [] } : s)) }
@@ -457,17 +456,17 @@ test("pressing another computer's worktree row opens nothing and shows a short n
       'focus.list': () => snapshot,
       'focus.open': ({ id }) => {
         opened.push(id)
-        return { opened: !id.startsWith('e-work ') }
+        return { opened: opened.length === 1 }
       },
       'focus.pin': () => snapshot
     }
   })
-  panel = await mount(panelModule, { host, locale: 'ko' })
-  const notice = '다른 기기 작업공간은 아직 이 창에서 열 수 없어요'
-  assert.equal(panel.find({ text: notice }), null)
+  panel = await mount(panelModule, { host, locale })
   await panel.press({ role: 'button', text: /my-project/ })
   assert.deepEqual(opened, ['e-work identity:wt2:local:0a56'])
-  assert.ok(panel.find({ text: notice }), 'the notice is shown')
+  assert.equal(panel.find({ type: 'Callout' }), null)
+  await panel.press({ role: 'button', text: /my-project/ })
+  assert.equal(panel.find({ type: 'Callout' }), null)
   assert.deepEqual(panel.errors, [])
   assert.deepEqual(panel.warnings, [])
 })

@@ -78,13 +78,18 @@ const focus = (workspaceId: string) => worker!.emit('workspace.changed', { conte
 
 function fakeRemote(read: (cli?: string) => Promise<RemoteRead>) {
   const shown: (string | undefined)[] = []
+  const opened: string[] = []
   const remote: RemoteSource = {
     read,
+    open: async (source) => {
+      opened.push(source.ws.id)
+      return true
+    },
     showPanel: async (cli) => {
       shown.push(cli)
     }
   }
-  return { remote, shown }
+  return { remote, shown, opened }
 }
 const workEnv = { id: 'e-work', name: 'orca-Work', error: null }
 
@@ -391,20 +396,62 @@ test('paired environments get their own named sections', async () => {
   assert.equal(host.callsOf('workspace.open').length, 0)
 })
 
-test("pressing a paired server's worktree opens nothing: no CLI activate, no workspace.open, and the answer says so", async () => {
+test('a paired worktree reveals the current terminal on this desktop without activating the remote host', async () => {
   const cli: string[][] = []
+  const targets: unknown[] = []
   const remote = createCliRemote('orca', async (_bin, args) => {
     cli.push(args)
     if (args[0] === 'environment') return { environments: [{ id: 'e-work', name: 'orca-Work' }] }
     if (args[0] === 'worktree' && args[1] === 'ps') return psResult
-    return {}
+    return { terminals: [{ worktreeId: psResult.worktrees[2]!.worktreeId, tabId: 'tab', leafId: 'pane' }] }
+  }, async (target) => {
+    targets.push(target)
+    return true
   })
   const host = await start({ remote })
   const work = (await fresh()).environments[1]!.active[0]!
   assert.equal(work.id, remoteId('e-work', 'identity:wt2:local:5e21'))
-  assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: false })
-  assert.deepEqual(cli.filter((args) => args.includes('activate')), [])
+  assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: true })
+  assert.deepEqual(cli.filter((args) => args[0] === 'terminal' || args.includes('activate')), [
+    ['terminal', 'list', '--environment', 'e-work', '--worktree', 'identity:wt2:local:5e21']
+  ])
+  assert.deepEqual(targets, [{
+    worktreeId: psResult.worktrees[2]!.worktreeId, executionHostId: 'runtime:e-work', tabId: 'tab', leafId: 'pane'
+  }])
+  assert.equal((await fresh()).focused, work.id)
   assert.equal(host.callsOf('workspace.open').length, 0)
+})
+
+test('a listed host-qualified workspace opens through Orca even with a matching id on another server', async () => {
+  const sources = sourcesFromPs('e-work', psResult)
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources }))
+  const native = (hostId: string) => row('working', false, { hostId, id: hostId + '|' + sources[2]!.worktreeId })
+  const host = await start({ remote, workspaces: list(native('runtime:other'), native('runtime:e-work')) })
+  await fresh()
+  assert.deepEqual(await worker!.request('focus.open', { id: sources[2]!.ws.id }), { opened: true })
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: native('runtime:e-work').id }])
+  assert.deepEqual(opened, [])
+})
+
+test('a slow paired lookup cannot undo a newer local selection', async () => {
+  let resume!: () => void
+  let started!: () => void
+  const waiting = new Promise<void>((resolve) => { started = resolve })
+  const remote = createCliRemote('orca', async (_bin, args) => {
+    if (args[0] === 'environment') return { environments: [workEnv] }
+    if (args[0] === 'worktree') return psResult
+    started()
+    await new Promise<void>((resolve) => { resume = resolve })
+    return { terminals: [] }
+  }, async () => { throw new Error('stale reveal') })
+  const host = await start({ remote })
+  const work = (await fresh()).environments[1]!.active[0]!
+  const first = worker!.request('focus.open', { id: work.id })
+  await waiting
+  await worker!.request('focus.open', { id: 'ws-1' })
+  resume()
+  assert.deepEqual(await first, { opened: false })
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'ws-1' }])
 })
 
 test('work that stops in a paired environment shows as done, and stays so while that environment is unreachable', async () => {
@@ -428,7 +475,12 @@ test('work that stops in a paired environment shows as done, and stays so while 
   step = 'stopped'
   assert.deepEqual((await fresh()).environments[1]!.active.map((i) => [i.id, i.status]), [[id, 'done']])
 
-  await worker!.request('focus.open', { id })
+  const open = remote.open
+  remote.open = async () => false
+  assert.deepEqual(await worker!.request('focus.open', { id }), { opened: false })
+  assert.equal((await fresh()).counts.done, 1)
+  remote.open = open
+  assert.deepEqual(await worker!.request('focus.open', { id }), { opened: true })
   assert.deepEqual((await fresh()).environments[1]!.active, [])
 })
 
@@ -616,20 +668,22 @@ test('status bar buttons go straight to the most urgent workspaces, and hide whe
   assert.equal(lastButton('focus-1')?.visible, false)
 })
 
-test('an urgent remote worktree counts but leaves the only shortcut for a workspace that opens here', async () => {
+test('an urgent paired worktree gets the first shortcut and opens on this desktop', async () => {
   const sources = sourcesFromPs('e-work', psResult)
   const urgent = sources.find((s) => s.ws.status?.state === 'working')!
   urgent.ws.status!.state = 'permission'
-  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources }))
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources }))
   const host = await start({ remote, settings: { statusBarShortcuts: 1, environments: 'local = Home' } })
   await fresh()
   assert.equal(lastButton('focus')?.text, 'Focus ● 작업 1 · 기다림 1')
   assert.match(lastButton('focus')!.tooltip!, /^• orca-Work · server-task/)
-  assert.equal(lastButton('focus-1')?.tooltip, 'Home · api · Fix login')
+  assert.match(lastButton('focus-1')!.tooltip!, /^orca-Work · server-task/)
   assert.equal(lastButton('focus-2')?.visible, false)
   await worker!.command('focus.go1')
-  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'ws-1' }])
+  assert.deepEqual(opened, [urgent.ws.id])
+  assert.deepEqual(host.callsOf('workspace.open'), [])
 
+  delete remote.open
   host.respond('workspace.list', list())
   await fresh()
   assert.equal(lastButton('focus')?.text, 'Focus ● 기다림 1')
@@ -701,7 +755,7 @@ test('a replacement with the same display text still changes the shortcut destin
 })
 
 test('cached remote rows use the correct environment before the first live refresh', async () => {
-  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
   const host = await start({ remote })
   const snap = await fresh()
   const storage = host.data().storage
@@ -709,7 +763,8 @@ test('cached remote rows use the correct environment before the first live refre
   const again = await start({ remote, storage })
   const id = snap.environments[1]!.active[0]!.id
   const folder = snap.bots.folded[0]!.id
-  assert.deepEqual(await worker!.request('focus.open', { id }), { opened: false })
+  assert.deepEqual(await worker!.request('focus.open', { id }), { opened: true })
+  assert.deepEqual(opened, [id])
   assert.deepEqual(await worker!.request('focus.open', { id: folder }), { opened: true })
   assert.deepEqual(again.callsOf('workspace.open'), [{ workspaceId: folder.slice('e-work '.length) }])
 })
@@ -730,9 +785,9 @@ test('a folder workspace of a paired server (a bot home) opens with workspace.op
   assert.ok(folder.id.startsWith('e-work folder:'))
   assert.deepEqual(await worker!.request('focus.open', { id: folder.id }), { opened: true })
   assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: folder.id.slice('e-work '.length) }])
-  // An ordinary worktree of the same server opens nothing.
+  // Git worktrees of the same server take the desktop route.
   const work = snap.environments[1]!.active[0]!
-  assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: false })
+  assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: true })
   assert.equal(host.callsOf('workspace.open').length, 1)
 })
 
