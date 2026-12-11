@@ -1,6 +1,6 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
-import { threeEnvironments } from './fixtures'
-import type { FocusSnapshot } from './model'
+import { showcase, threeEnvironments } from './fixtures'
+import type { Completion, FocusSnapshot } from './model'
 import * as panelModule from './panel'
 
 let panel: TestPanel | undefined
@@ -40,6 +40,101 @@ function isOpen(title: string): unknown {
   return fold.props?.open
 }
 const fold = (title: string) => ({ type: 'Collapsible', label: title })
+const searchButton = { type: 'IconButton', label: 'Search and filter' }
+const searchBox = { type: 'Input', label: 'Search and filter' }
+const filter = { type: 'Select', label: 'Filter by status' }
+
+test('search combines project and task words with status, and closing restores the same folds', async () => {
+  panel = await mount(panelModule, { host: hostWith(showcase), locale: 'en' })
+  await panel.toggle(fold('🏠 집'))
+  await panel.press(searchButton)
+  await panel.type(searchBox, 'API  query')
+  assert.ok(panel.find({ text: 'api · Fix login redirect' }))
+  assert.equal(panel.find({ text: 'api · Payment webhook retry' }), null)
+  await panel.select(filter, 'done')
+  assert.equal(panel.find({ type: 'EmptyState' })?.props.title, 'No matches')
+  await panel.type(searchBox, '', { replace: true })
+  assert.ok(panel.find({ text: 'web · Dark mode tokens' }))
+  await panel.select(filter, 'input')
+  assert.ok(panel.find({ text: 'api · Payment webhook retry' }))
+  assert.equal(panel.find({ text: 'web · Dark mode tokens' }), null)
+  await panel.select(filter, 'working')
+  assert.ok(panel.find({ text: 'server-task · OCR upgrade' }))
+  await panel.press({ type: 'IconButton', label: 'Close search and clear filters' })
+  assert.equal(isOpen('🏠 집'), false)
+  assert.equal(isOpen('Other bots 3'), false)
+  assert.deepEqual(panel.warnings, [])
+  assert.deepEqual(panel.errors, [])
+})
+
+test('Korean search finds quiet projects and folded bots, and keeps the filter on worker updates', async () => {
+  panel = await mount(panelModule, { host: hostWith(showcase), locale: 'ko' })
+  await panel.press({ type: 'IconButton', label: '검색 및 필터' })
+  await panel.type({ type: 'Input' }, '감사')
+  assert.ok(panel.find({ text: '감사봇' }))
+  await panel.select({ type: 'Select' }, 'idle')
+  await panel.type({ type: 'Input' }, 'notes', { replace: true })
+  assert.ok(panel.find({ text: 'notes · main' }))
+  await panel.post('focus.changed', { ...showcase, environments: showcase.environments.slice(0, 2) })
+  assert.ok(panel.find({ type: 'EmptyState' }))
+  assert.equal(panel.find({ type: 'Select' })?.props.value, 'idle')
+  assert.equal(panel.find({ type: 'Input' })?.props.value, 'notes')
+  assert.deepEqual(panel.errors, [])
+})
+
+test('only visible completions are acknowledged, including an explicitly searched folded bot', async () => {
+  const marked: Completion[][] = []
+  const other = { ...showcase.bots.folded[0]!, status: 'done' as const, completion: 2 }
+  const data = { ...showcase, bots: { ...showcase.bots, folded: [other] } }
+  const host = mockHost({ requests: {
+    'focus.list': () => data,
+    'focus.markSeen': ({ items }) => {
+      marked.push(items)
+      return { ...showcase, bots: { pinned: [], folded: [] } }
+    }
+  } })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  const button = { type: 'Button', text: 'Mark 1 as seen' }
+  assert.ok(panel.find(button))
+  await panel.toggle(fold('🏠 집'))
+  assert.equal(panel.find(button), null)
+  await panel.press(searchButton)
+  await panel.select(filter, 'done')
+  assert.ok(panel.find({ type: 'Button', text: 'Mark 2 as seen' }))
+  await panel.type(searchBox, '비서')
+  await panel.press(button)
+  assert.deepEqual(marked, [[{ id: other.id, token: 2 }]])
+  assert.ok(panel.find({ type: 'EmptyState' }))
+  assert.equal(panel.find(button), null)
+  assert.deepEqual(panel.errors, [])
+})
+
+test('a failed bulk action leaves the list available for another attempt', async () => {
+  const host = mockHost({ requests: {
+    'focus.list': () => showcase,
+    'focus.markSeen': () => { throw new Error('Could not save changes') }
+  } })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  await panel.press({ type: 'Button', text: 'Mark 1 as seen' })
+  assert.ok(panel.find({ text: /Could not save changes/ }))
+  assert.ok(panel.find({ text: 'web · Dark mode tokens' }))
+  assert.ok(!panel.find({ type: 'Button' })?.props.disabled)
+})
+
+test('quiet overflow matches are shown only for the matching query and filter', async () => {
+  const extra = { ...threeEnvironments.environments[0]!.older[0]!, title: 'api · Earlier task', id: 'earlier' }
+  const host = mockHost({ requests: {
+    'focus.list': () => threeEnvironments,
+    'focus.searchQuiet': ({ query }) => ({ items: query === 'Earlier' ? [extra] : [], hidden: 0 })
+  } })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  await panel.press(searchButton)
+  await panel.type(searchBox, 'Earlier')
+  assert.ok(panel.find({ text: extra.title }))
+  await panel.select(filter, 'working')
+  assert.equal(panel.find({ text: extra.title }), null)
+  assert.deepEqual(panel.errors, [])
+})
 
 test('lists each environment; a busy one is open, quiet and unreachable ones are closed', async () => {
   const log = { opened: [] as string[], pins: [] as [string, boolean][] }

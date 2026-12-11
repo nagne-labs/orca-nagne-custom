@@ -4,6 +4,7 @@ import {
   atom,
   Badge,
   Box,
+  Button,
   Callout,
   Collapsible,
   EmptyState,
@@ -17,6 +18,7 @@ import {
   Input,
   RelativeTime,
   Row,
+  Select,
   set,
   settings,
   Spinner,
@@ -25,7 +27,10 @@ import {
   update,
   type PanelContext
 } from 'orca'
-import { plainName, repeatsName, setEnvLabel, type BotSection, type EnvSection, type FocusItem, type FocusSnapshot, type FocusStatus } from './model'
+import {
+  allItems, matchesQuery, plainName, repeatsName, setEnvLabel,
+  type BotSection, type Completion, type EnvSection, type FocusItem, type FocusSnapshot, type FocusStatus
+} from './model'
 import '../protocol'
 
 const snapshot = atom<FocusSnapshot | null>(null)
@@ -36,6 +41,12 @@ export const NOTICE_MS = 4000
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
 /** A read is under way (the paired servers can take seconds): the refresh button turns. */
 const refreshing = atom(false)
+const searching = atom(false)
+const query = atom('')
+const statusFilter = atom<FocusStatus | 'all'>('all')
+const marking = atom(false)
+const overflow = atom<{ items: FocusItem[]; hidden: number } | null>(null)
+let lookup = 0
 
 /** The workspace Orca shows now, for the row highlight. */
 const focused = atom<string | null>(null)
@@ -47,6 +58,17 @@ const view = atom<ViewState>('focus.view', { env: {}, older: {}, bots: null }, {
 
 const LABELS = {
   en: {
+    search: 'Search and filter',
+    closeSearch: 'Close search and clear filters',
+    placeholder: 'Search tasks',
+    filter: 'Filter by status',
+    all: 'All statuses',
+    matches: (n: number) => n === 1 ? '1 result' : `${n} results`,
+    noMatches: 'No matches',
+    changeQuery: 'Try another search or change the status filter.',
+    markSeen: (n: number) => `Mark ${n} as seen`,
+    markHint: 'Clear the visible Done marks in Focus without opening any workspace.',
+    moreMatches: (n: number) => `${n} more quiet matches. Narrow your search.`,
     working: 'Working',
     input: 'Needs you',
     done: 'Done',
@@ -75,6 +97,17 @@ const LABELS = {
     elsewhere: "Another computer's workspace can't be opened in this window yet"
   },
   ko: {
+    search: '검색 및 필터',
+    closeSearch: '검색 닫기 및 필터 초기화',
+    placeholder: '작업 검색',
+    filter: '상태 필터',
+    all: '전체 상태',
+    matches: (n: number) => `결과 ${n}개`,
+    noMatches: '일치하는 작업이 없어요',
+    changeQuery: '검색어나 상태 필터를 바꿔 보세요.',
+    markSeen: (n: number) => `완료 ${n}개 확인`,
+    markHint: '작업공간을 열지 않고 현재 보이는 완료 표시만 Focus에서 지웁니다.',
+    moreMatches: (n: number) => `비활성 결과가 ${n}개 더 있어요. 검색어를 좁혀 보세요.`,
     working: '작업중',
     input: '입력 필요',
     done: '완료',
@@ -120,6 +153,52 @@ function fail(error: unknown): void {
   set(failure, error instanceof Error ? error.message : String(error))
 }
 
+/** Only extra quiet rows need a worker lookup. Old replies must not replace a newer search. */
+function searchOverflow(): void {
+  const generation = ++lookup
+  const text = read(query).trim()
+  const mode = read(statusFilter)
+  if (!(mode === 'idle' || (mode === 'all' && text)) || !read(snapshot)?.environments.some((s) => s.olderHidden)) {
+    set(overflow, { items: [], hidden: 0 })
+    return
+  }
+  set(overflow, null)
+  void plugin.request('focus.searchQuiet', { query: text }).then(
+    (result) => { if (generation === lookup) set(overflow, result) },
+    (error) => {
+      if (generation !== lookup) return
+      set(overflow, { items: [], hidden: 0 })
+      fail(error)
+    }
+  )
+}
+
+function showSnapshot(next: FocusSnapshot): void {
+  set(snapshot, next)
+  set(focused, next.focused)
+  set(failure, null)
+  if (read(searching)) searchOverflow()
+}
+
+async function markSeen(items: Completion[]): Promise<void> {
+  if (read(marking)) return
+  set(marking, true)
+  try {
+    showSnapshot(await plugin.request('focus.markSeen', { items }))
+  } catch (error) {
+    fail(error)
+  } finally {
+    set(marking, false)
+  }
+}
+
+function toggleSearch(): void {
+  set(searching, !read(searching))
+  set(query, '')
+  set(statusFilter, 'all')
+  searchOverflow()
+}
+
 /** After a failed first read (the worker restarting under an open panel) the panel asks again. */
 export const RETRY_MS = 1500
 const RETRIES = 5
@@ -128,9 +207,7 @@ async function load(refresh: boolean, retries = RETRIES): Promise<void> {
   set(refreshing, true)
   try {
     const next = await plugin.request('focus.list', { refresh })
-    set(snapshot, next)
-    set(focused, next.focused)
-    set(failure, null)
+    showSnapshot(next)
   } catch (error) {
     fail(error)
     if (retries > 0 && !stopped) setTimeout(() => void load(refresh, retries - 1), RETRY_MS)
@@ -179,7 +256,7 @@ async function saveName(section: EnvSection): Promise<void> {
 }
 
 function pin(item: FocusItem, pinned: boolean): void {
-  void plugin.request('focus.pin', { id: item.id, pinned }).then((next) => set(snapshot, next), fail)
+  void plugin.request('focus.pin', { id: item.id, pinned }).then(showSnapshot, fail)
 }
 
 export function setup(ctx: PanelContext): void {
@@ -187,18 +264,13 @@ export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push({
     dispose: () => {
       stopped = true
+      lookup++
       if (noticeTimer) clearTimeout(noticeTimer)
       noticeTimer = null
       set(notice, false)
     }
   })
-  ctx.subscriptions.push(
-    plugin.on('focus.changed', (next) => {
-      set(snapshot, next)
-      set(focused, next.focused)
-      set(failure, null)
-    })
-  )
+  ctx.subscriptions.push(plugin.on('focus.changed', showSnapshot))
   void load(false)
 }
 
@@ -354,6 +426,10 @@ function Rows({ items }: { items: readonly FocusItem[] }) {
   )
 }
 
+function isExpanded(section: EnvSection): boolean {
+  return read(view).env[section.id] ?? (!section.error && (section.here || section.pinned.length + section.active.length > 0))
+}
+
 function Environment({ section }: { section: EnvSection }) {
   const labels = t()
   const state = read(view)
@@ -365,7 +441,7 @@ function Environment({ section }: { section: EnvSection }) {
     <Collapsible
       title={section.name}
       description={description}
-      open={state.env[section.id] ?? (!section.error && (section.here || section.pinned.length + section.active.length > 0))}
+      open={isExpanded(section)}
       onChange={(open) => update(view, (v) => ({ ...v, env: { ...v.env, [section.id]: open } }))}
     >
       <Stack gap="xs">
@@ -469,6 +545,83 @@ function Bots({ bots }: { bots: BotSection }) {
   )
 }
 
+/** Search results are independent of the saved environment, quiet and bot folds. */
+function resultsFor(data: FocusSnapshot): FocusItem[] | null {
+  const text = read(query).trim()
+  const mode = read(statusFilter)
+  if (!text && mode === 'all') return null
+  const matches = allItems(data).filter((item) =>
+    (mode === 'all' || item.status === mode) && (!text || matchesQuery(item, text))
+  )
+  return matches.concat(read(overflow)?.items ?? [])
+}
+
+function visibleCompletions(data: FocusSnapshot, results: FocusItem[] | null): Completion[] {
+  const visible = results ?? [
+    ...data.bots.pinned,
+    ...(read(view).bots ? data.bots.folded : []),
+    ...data.environments.flatMap((s) => isExpanded(s) && read(editing) !== s.id ? [...s.pinned, ...s.active] : [])
+  ]
+  return visible.flatMap((i) => i.status === 'done' && i.completion !== undefined ? [{ id: i.id, token: i.completion }] : [])
+}
+
+function SearchControls() {
+  const labels = t()
+  const options = (['all', 'input', 'working', 'done', 'seen', 'idle'] as const).map((value) => ({ value, label: labels[value] }))
+  return (
+    <Row gap="xs" align="center">
+      <Box grow shrink minWidth={0}>
+        <Input
+          type="search"
+          label={labels.search}
+          labelHidden
+          placeholder={labels.placeholder}
+          value={read(query)}
+          maxLength={120}
+          onChange={(value) => {
+            set(query, value)
+            searchOverflow()
+          }}
+        />
+      </Box>
+      <Box width={108} shrink={false}>
+        <Select
+          label={labels.filter}
+          labelHidden
+          value={read(statusFilter)}
+          options={options}
+          onChange={(value) => {
+            set(statusFilter, value as FocusStatus | 'all')
+            searchOverflow()
+          }}
+        />
+      </Box>
+    </Row>
+  )
+}
+
+function SearchResults({ data, items }: { data: FocusSnapshot; items: FocusItem[] }) {
+  const labels = t()
+  const extra = read(overflow)
+  if (items.length === 0) return extra
+    ? <EmptyState icon="search" title={labels.noMatches} description={labels.changeQuery} />
+    : <Text muted>{labels.loading}</Text>
+  return (
+    <Stack gap="sm">
+      {data.environments.map((section) => {
+        const rows = items.filter((item) => item.env === section.id)
+        return rows.length ? (
+          <Stack key={section.id} gap="xs">
+            <Text weight="semibold" truncate>{section.name}</Text>
+            <Rows items={rows} />
+          </Stack>
+        ) : null
+      })}
+      {extra?.hidden ? <Text muted size="xs">{labels.moreMatches(extra.hidden)}</Text> : null}
+    </Stack>
+  )
+}
+
 /** Orca draws an sm IconButton 32 px square (`icon-sm`); the refresh slot keeps that size while it spins. */
 export const REFRESH_SLOT = 32
 
@@ -476,24 +629,42 @@ export default function Panel() {
   const labels = t()
   const data = read(snapshot)
   const error = read(failure)
+  const results = data ? resultsFor(data) : null
+  const done = data ? visibleCompletions(data, results) : []
+  const searchOpen = read(searching)
   const header = (
-    <Row justify="between" align="center">
-      <Row gap="xs">
-        {data && data.counts.input > 0 ? <Badge tone="warning">{`${labels.input} ${data.counts.input}`}</Badge> : null}
-        {data && data.counts.done > 0 ? <Badge tone="success">{`${labels.done} ${data.counts.done}`}</Badge> : null}
-        {data && data.counts.working > 0 ? <Badge tone="accent">{`${labels.working} ${data.counts.working}`}</Badge> : null}
+    <Stack gap="xs">
+      <Row gap="xs" align="center">
+        <Box grow shrink minWidth={0}>
+          {results ? <Text muted size="xs">{labels.matches(results.length)}</Text> : (
+            <Row gap="xs" wrap>
+              {data && data.counts.input > 0 ? <Badge tone="warning">{`${labels.input} ${data.counts.input}`}</Badge> : null}
+              {data && data.counts.done > 0 ? <Badge tone="success">{`${labels.done} ${data.counts.done}`}</Badge> : null}
+              {data && data.counts.working > 0 ? <Badge tone="accent">{`${labels.working} ${data.counts.working}`}</Badge> : null}
+            </Row>
+          )}
+        </Box>
+        <IconButton icon={searchOpen ? 'close' : 'search'} label={searchOpen ? labels.closeSearch : labels.search}
+          variant="ghost" size="xs" onPress={toggleSearch} />
+        {/* One 32 px slot, the size of an sm IconButton, for both states: a refresh swaps only the glyph inside
+            it, so the header keeps its height and nothing below it moves. The spinner's label is for screen
+            readers only; a visible "Loading…" next to it made the header shorter and the rows jump (0.7.5). */}
+        <Box width={REFRESH_SLOT} height={REFRESH_SLOT} align="center" justify="center" shrink={false}>
+          {read(refreshing) ? (
+            <Spinner label={labels.loading} labelHidden />
+          ) : (
+            <IconButton icon="refresh" label={labels.refresh} variant="ghost" size="sm" onPress={() => load(true)} />
+          )}
+        </Box>
       </Row>
-      {/* One 32 px slot, the size of an sm IconButton, for both states: a refresh swaps only the glyph inside
-          it, so the header keeps its height and nothing below it moves. The spinner's label is for screen
-          readers only; a visible "Loading…" next to it made the header shorter and the rows jump (0.7.5). */}
-      <Box width={REFRESH_SLOT} height={REFRESH_SLOT} align="center" justify="center" shrink={false}>
-        {read(refreshing) ? (
-          <Spinner label={labels.loading} labelHidden />
-        ) : (
-          <IconButton icon="refresh" label={labels.refresh} variant="ghost" size="sm" onPress={() => load(true)} />
-        )}
-      </Box>
-    </Row>
+      {searchOpen ? <SearchControls /> : null}
+      {done.length > 0 ? (
+        <Row justify="end">
+          <Button icon="check" variant="ghost" size="xs" tooltip={labels.markHint} disabled={read(marking)}
+            onPress={() => markSeen(done)}>{labels.markSeen(done.length)}</Button>
+        </Row>
+      ) : null}
+    </Stack>
   )
   const problem = error ? (
     <Callout tone="danger" title={labels.failed}>
@@ -509,6 +680,15 @@ export default function Panel() {
       <Stack gap="sm">
         {header}
         {problem ?? <Text muted>{labels.loading}</Text>}
+      </Stack>
+    )
+  }
+  if (results) {
+    return (
+      <Stack gap="sm">
+        {header}
+        {problem}
+        <SearchResults data={data} items={results} />
       </Stack>
     )
   }
