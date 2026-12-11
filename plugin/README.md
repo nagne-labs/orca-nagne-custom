@@ -32,6 +32,9 @@ is listed; everything quiet folds away.
 - **행 이름**: `프로젝트 · 워크스페이스`로 적어 `main`이 여러 개여도 구분됩니다.
 - **알림**: 하단 상태 표시줄의 `Focus` 아이콘 색으로 알립니다. 입력 필요는 주황, 완료 미확인은
   초록, 작업 중은 강조색입니다. 데스크톱 알림은 설정에서 켤 수 있습니다(기본 꺼짐).
+- **바로가기**는 하단 `Focus` 옆에 입력 필요, 완료, 작업 중 순서로 최대 3개가 표시됩니다.
+  설정의 `Status bar workspace shortcuts`에서 0~3개를 선택합니다. 0이면 합계만 남습니다.
+  다른 기기의 프로젝트는 합계와 툴팁에서 볼 수 있고, 이 창에서 열 수 있는 고정 봇은 바로가기에도 나옵니다.
 - **환경 이름**: 구역 머리 옆 연필 버튼을 눌러 바로 고칩니다(Enter 저장, 비우면 기본 이름). 같은 값이
   설정 → Environment names에 `local = 🏠 집`, `orca-Work = 🏢 회사`처럼 한 줄씩 저장되므로 설정 화면에서
   고쳐도 됩니다. `local`은 이 컴퓨터이고, 적은 순서대로 나옵니다.
@@ -73,6 +76,7 @@ is listed; everything quiet folds away.
 | --- | --- | --- |
 | Environment names | empty | One per line, `environment = name`, in the order to list them. `local` is this machine; a paired server goes by its id or name (`orca environment list`). The pencil button beside a section's title edits the same text. |
 | Include paired Orca servers | on | Reads each paired server once a minute. Off: only this machine. |
+| Status bar workspace shortcuts | 3 | Show up to 0–3 shortcuts beside Focus. Choose 0 for the totals button alone. |
 | Bot mascots | six default lines | One per line: `bot name = code` (a letter and a digit such as `H1`; `assets/mascots`). For bots of paired servers, whose `bot.json` cannot be read; no line: initial. |
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
 | Keep a finished row after opening it (minutes) | 0 | How long a done row lingers (as `Seen`) after you open it. |
@@ -86,7 +90,13 @@ orca-Work = 🏢 회사
 orca-Laptop = 💻 맥북
 ```
 
-### Status bar and shortcut
+### Status bar and shortcuts
+
+Up to three buttons beside `Focus` open workspaces in this window. Requests for input (`!`) come
+first, followed by unseen completions (`✓`) and running agents (`●`). Hover over a button to see
+the machine and full workspace title. Paired worktrees still count toward the totals and appear in
+the Focus tooltip. They leave the shortcut slots available for local workspaces and paired folders
+such as starred bots. A hidden slot's command (`focus.go1` through `focus.go3`) has no target.
 
 The status bar item shows `Focus ● 작업 N · 기다림 M · 완료 K` over all environments and brings the
 panel back when pressed. The same action is the command `Focus: show the panel` (`focus.show`),
@@ -131,20 +141,23 @@ Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
 
 Needs Orca 1.4.259 or newer with plugins turned on (Settings → Plugins).
 
-From GitHub (once pushed), point Orca at the `plugin/` folder:
+Clone the repository or unpack the plugin ZIP from the [latest release](https://github.com/nagne-labs/orca-nagne-custom/releases/latest).
+For a fresh clone, run these commands.
 
 ```sh
-orca plugin install https://github.com/ggleebwg-stack/orca-nagne-custom/tree/main/plugin
-# Orca prints what the plugin may access and the exact --approve command; run it to enable.
+git clone https://github.com/nagne-labs/orca-nagne-custom.git
+cd orca-nagne-custom
 ```
 
-From a local clone (the plugin is the `plugin/` subfolder, not the repository root):
+From the directory containing `plugin/`, install the folder and review Orca's approval prompt.
 
 ```sh
-git clone https://github.com/ggleebwg-stack/orca-nagne-custom
-orca plugin install "$PWD/orca-nagne-custom/plugin"                  # prints the approval command
-orca plugin install "$PWD/orca-nagne-custom/plugin" --approve <fingerprint printed above>
+orca plugin install "$PWD/plugin"
+orca plugin install "$PWD/plugin" --approve <fingerprint printed above>
 ```
+
+For an existing folder install, update the files in that same folder and run
+`orca plugin update local.nagne-custom`. Keep the folder for future updates.
 
 Open the panel: the `Focus` icon (activity) in the right sidebar, or
 
@@ -158,7 +171,7 @@ orca plugin open <publisher>.nagne-custom --panel focus   # e.g. local.nagne-cus
 events and task titles), `workspace:write` (only `workspace.open`, to jump to a row),
 `storage:own` (remember what finished and which rows are starred), `settings:own`,
 `notifications:show` (only when the setting is on). As a trusted worker it also runs the Orca CLI
-bundled with Orca, to read paired servers and to open a workspace there, and reads each local
+bundled with Orca to read paired servers and show the Focus panel, and reads each local
 bot's `bot.json` for its picture.
 
 ## Develop
