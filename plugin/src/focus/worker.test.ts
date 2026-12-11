@@ -65,7 +65,7 @@ const fresh = () => worker!.request('focus.list', { refresh: true })
 /** Orca shows this workspace now, as when you click it in the sidebar. */
 const focus = (workspaceId: string) => worker!.emit('workspace.changed', { context: { workspaceId, branch: 'b', displayName: workspaceId, terminals: [] } })
 
-function fakeRemote(read: () => Promise<RemoteRead>) {
+function fakeRemote(read: (cli?: string) => Promise<RemoteRead>) {
   const opened: [string, string][] = []
   const remote: RemoteSource = {
     read,
@@ -295,4 +295,26 @@ test('with paired environments turned off, only this machine is read', async () 
   const snap = await fresh()
   assert.equal(reads, 0)
   assert.deepEqual(snap.environments.map((s) => s.id), ['local'])
+})
+
+test('the Orca CLI path setting is passed to the paired read, empty when unset', async () => {
+  const seen: (string | undefined)[] = []
+  const { remote } = fakeRemote(async (cli) => {
+    seen.push(cli)
+    return { envs: [workEnv], sources: [] }
+  })
+  await start({ remote, settings: { orcaCli: ' C:\\Orca\\resources\\bin\\orca.exe ' } })
+  await fresh()
+  assert.equal(seen.at(-1), 'C:\\Orca\\resources\\bin\\orca.exe')
+})
+
+test('without an Orca CLI path setting the paired read gets an empty one', async () => {
+  const seen: (string | undefined)[] = []
+  const { remote } = fakeRemote(async (cli) => {
+    seen.push(cli)
+    return { envs: [workEnv], sources: [] }
+  })
+  await start({ remote })
+  await fresh()
+  assert.equal(seen.at(-1), '')
 })

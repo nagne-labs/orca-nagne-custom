@@ -44,6 +44,7 @@ type Settings = {
   environments: string
   pairedEnvironments: boolean
   notifyOnDone: boolean
+  orcaCli: string
 }
 
 function count(value: unknown, fallback: number): number {
@@ -58,7 +59,8 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
     foldDays: count(all.foldDays, 3),
     environments: typeof all.environments === 'string' ? all.environments : '',
     pairedEnvironments: all.pairedEnvironments !== false,
-    notifyOnDone: all.notifyOnDone === true
+    notifyOnDone: all.notifyOnDone === true,
+    orcaCli: typeof all.orcaCli === 'string' ? all.orcaCli.trim() : ''
   }
 }
 
@@ -139,7 +141,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
           remote = NO_REMOTE
           return
         }
-        remote = await deps.remote.read()
+        remote = await deps.remote.read(settings.orcaCli)
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         orca.log(`focus: paired environments not read: ${message}`)
@@ -295,7 +297,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     finished = acknowledge(finished, id)
     const env = envOf.get(id) ?? LOCAL_ENV
     if (env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: id })
-    else if (deps.remote) await deps.remote.open(env, selectorOf(env, id))
+    else if (deps.remote) await deps.remote.open(env, selectorOf(env, id), (await readSettings(orca)).orcaCli)
     else return { opened: false }
     soon()
     return { opened: true }

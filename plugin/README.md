@@ -69,6 +69,7 @@ is listed; everything quiet folds away.
 | --- | --- | --- |
 | Environment names | empty | One per line, `environment = name`, in the order to list them. `local` is this machine; a paired server goes by its id or name (`orca environment list`). |
 | Include paired Orca servers | on | Reads each paired server once a minute. Off: only this machine. |
+| Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
 | Fold quiet workspaces after this many days | 3 | Newer quiet workspaces are listed; older ones fold. 0 folds every quiet workspace. |
 | Keep a finished row after opening it (minutes) | 0 | How long a done row lingers (as `Seen`) after you open it. |
 | Desktop notification when an agent finishes | off | Also show an Orca desktop notification when a row turns done. |
@@ -88,8 +89,9 @@ orca-Laptop = 💻 맥북
   `orca worktree ps --environment <id> --json` once a minute per paired server
   (`src/focus/remote.ts`). This Mac updates on Orca's events; a paired server can be a minute
   behind, and work that starts and stops between two reads is missed. The CLI is found inside the
-  Orca app on macOS; elsewhere `orca` must be on the worker's `PATH` (not verified on Windows or
-  Linux).
+  Orca app on macOS and next to `Orca.exe` on Windows (`resources\bin\orca.exe`; Node cannot
+  start the `orca.cmd` wrapper without a shell). Elsewhere `orca` must be on the worker's `PATH`, or
+  set `Orca CLI path`. Verified on Windows 11 with Orca 1.4.x; Linux is not verified.
 - **Back after opening a bot from the panel skips a step.** Orca's `workspace.open` shows a folder
   workspace (every bot is one) without adding it to the back/forward history, unlike a click in its
   sidebar, so Back from the bot goes one place further back than the screen you came from (read

@@ -62,8 +62,17 @@ describe('finding the Orca CLI', () => {
     )
   })
 
-  test('elsewhere it is `orca` on PATH', () => {
-    assert.equal(resolveCli('C:\\Program Files\\Orca\\Orca.exe', 'win32'), 'orca')
+  test('on Windows it is orca.exe in resources\\bin next to Orca.exe', () => {
+    assert.equal(
+      resolveCli('C:\\Users\\me\\AppData\\Local\\Programs\\orca\\Orca.exe', 'win32'),
+      'C:\\Users\\me\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+    )
+    assert.equal(resolveCli('C:/Program Files/Orca/Orca.exe', 'win32'), 'C:/Program Files/Orca\\resources\\bin\\orca.exe')
+  })
+
+  test('elsewhere, or when the runtime is not an .exe, it is `orca` on PATH', () => {
+    assert.equal(resolveCli('C:\\tools\\node', 'win32'), 'orca')
     assert.equal(resolveCli('/usr/bin/node', 'darwin'), 'orca')
+    assert.equal(resolveCli('/usr/bin/node', 'linux'), 'orca')
   })
 })

@@ -9,9 +9,9 @@ export type RemoteRead = { envs: EnvMeta[]; sources: Source[] }
 
 export interface RemoteSource {
   /** Every paired environment with its workspaces; an unreachable one comes back with `error`. */
-  read(): Promise<RemoteRead>
+  read(cli?: string): Promise<RemoteRead>
   /** Asks Orca to show a workspace of a paired environment. */
-  open(envId: string, selector: string): Promise<void>
+  open(envId: string, selector: string, cli?: string): Promise<void>
 }
 
 /** Row ids must be unique across environments, and say how to select the row there. */
@@ -100,11 +100,19 @@ export function sourcesFromPs(envId: string, result: unknown): Source[] {
   return sources
 }
 
-/** The CLI that ships inside the Orca this worker runs in; `orca` on PATH anywhere else. */
+/**
+ * The CLI that ships inside the Orca this worker runs in: `Contents/Resources/bin/orca` in the
+ * macOS app, `resources\\bin\\orca.exe` next to `Orca.exe` on Windows (the worker's `PATH` need not
+ * list it, and Node cannot start a `.cmd` without a shell). `orca` on PATH anywhere else.
+ */
 export function resolveCli(execPath: string = process.execPath, platform: string = process.platform): string {
   if (platform === 'darwin') {
     const at = execPath.indexOf('.app/Contents/')
     if (at !== -1) return `${execPath.slice(0, at)}.app/Contents/Resources/bin/orca`
+  }
+  if (platform === 'win32') {
+    const at = Math.max(execPath.lastIndexOf('\\'), execPath.lastIndexOf('/'))
+    if (at > 0 && /\.exe$/i.test(execPath)) return `${execPath.slice(0, at)}\\resources\\bin\\orca.exe`
   }
   return 'orca'
 }
@@ -113,13 +121,14 @@ const TIMEOUT_MS = 10_000
 const MAX_OUTPUT = 32 * 1024 * 1024
 
 function brief(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error)
+  const code = (error as { code?: unknown } | null)?.code
+  const text = (error instanceof Error ? error.message : String(error)) + (typeof code === 'string' ? ` (${code})` : '')
   const line = text.split('\n').find((l) => l.trim()) ?? 'failed'
   return line.length > 160 ? `${line.slice(0, 157)}...` : line
 }
 
-export function createCliRemote(cli: string = resolveCli()): RemoteSource {
-  function run(args: string[]): Promise<unknown> {
+export function createCliRemote(defaultCli: string = resolveCli()): RemoteSource {
+  function run(cli: string, args: string[]): Promise<unknown> {
     return new Promise((resolve, reject) => {
       execFile(cli, [...args, '--json'], { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout) => {
         let receipt: { ok?: boolean; result?: unknown; error?: { message?: string } } | null = null
@@ -135,14 +144,15 @@ export function createCliRemote(cli: string = resolveCli()): RemoteSource {
   }
 
   return {
-    async read() {
-      const listed = (await run(['environment', 'list'])) as { environments?: { id: string; name: string }[] }
+    async read(override) {
+      const cli = override?.trim() || defaultCli
+      const listed = (await run(cli, ['environment', 'list'])) as { environments?: { id: string; name: string }[] }
       const paired = listed.environments ?? []
       const sources: Source[] = []
       const envs = await Promise.all(
         paired.map(async (env): Promise<EnvMeta> => {
           try {
-            const result = await run(['worktree', 'ps', '--environment', env.id, '--limit', '500'])
+            const result = await run(cli, ['worktree', 'ps', '--environment', env.id, '--limit', '500'])
             sources.push(...sourcesFromPs(env.id, result))
             return { id: env.id, name: env.name, error: null }
           } catch (error) {
@@ -152,8 +162,8 @@ export function createCliRemote(cli: string = resolveCli()): RemoteSource {
       )
       return { envs, sources }
     },
-    async open(envId, selector) {
-      await run(['worktree', 'activate', '--environment', envId, '--worktree', selector])
+    async open(envId, selector, override) {
+      await run(override?.trim() || defaultCli, ['worktree', 'activate', '--environment', envId, '--worktree', selector])
     }
   }
 }

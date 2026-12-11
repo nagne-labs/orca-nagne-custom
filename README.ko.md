@@ -68,7 +68,7 @@ orca plugin install https://github.com/ggleebwg-stack/orca-nagne-custom/tree/mai
 
 알려진 한계:
 
-- **페어링한 서버는 1분마다 읽습니다.** 플러그인 API는 이 Orca 자체의 워크스페이스만 돌려주므로(Orca 1.4.304에서 확인), 워커가 Orca에 들어 있는 CLI로 페어링한 서버를 읽습니다. 이 Mac은 바로 갱신되고, 페어링한 서버는 최대 1분 늦을 수 있습니다. CLI 경로는 macOS에서만 자동으로 찾습니다.
+- **페어링한 서버는 1분마다 읽습니다.** 플러그인 API는 이 Orca 자체의 워크스페이스만 돌려주므로(Orca 1.4.304에서 확인), 워커가 Orca에 들어 있는 CLI로 페어링한 서버를 읽습니다. 이 Mac은 바로 갱신되고, 페어링한 서버는 최대 1분 늦을 수 있습니다. CLI는 macOS와 Windows에서 Orca 앱 안(`resources\bin\orca.exe`)에서 자동으로 찾고, Linux나 설치 위치가 다르면 플러그인 설정의 `Orca CLI path`에 직접 지정합니다(Windows는 `orca.cmd`가 아니라 `orca.exe`).
 - **페어링한 서버의 완료 표시는 패널에서 그 행을 눌러야 지워집니다.** 에이전트가 다시 시작해도 지워집니다. 다른 방법으로 그 워크스페이스를 열었는지는 Orca가 플러그인에 알려주지 않습니다.
 - **환경 이름은 설정에서 정합니다.** 플러그인 설정 `Environment names`에 `local = 🏠 집`, `orca-Work = 🏢 회사` 형식으로 적습니다. 비워두면 Orca가 쓰는 이름 그대로 보입니다.
 
