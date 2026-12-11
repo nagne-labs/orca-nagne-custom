@@ -123,7 +123,7 @@ export function tooltipText(snapshot: FocusSnapshot, now: number): string {
     .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.since - a.since)
   const lines = rows.slice(0, TOOLTIP_ROWS).map((i) => {
     const where = i.bot ? '봇' : (names.get(i.env) ?? i.env)
-    return `• ${where} · ${i.title}${i.since > 0 ? ` · ${ago(i.since, now)}` : ''}`
+    return `• ${where} · ${i.title}${i.jobs.length > 1 ? ` (${i.jobs.length}개)` : ''}${i.since > 0 ? ` · ${ago(i.since, now)}` : ''}`
   })
   if (rows.length > TOOLTIP_ROWS) lines.push(`• 외 ${rows.length - TOOLTIP_ROWS}개`)
   return lines.length ? lines.join('\n') : '확인할 것 없음'

@@ -166,7 +166,7 @@ export const psResult = {
 
 function item(id: string, title: string, status: FocusItem['status'], extra: Partial<FocusItem> = {}): FocusItem {
   const [project = '', name = title] = title.includes(' · ') ? title.split(' · ') : ['', title]
-  return { id, env: 'local', title, name, project, status, agent: 'claude', summary: null, since: NOW - 5 * min, bot: false, pinned: false, avatar: null, ...extra }
+  return { id, env: 'local', title, name, project, status, agent: 'claude', summary: null, jobs: [], since: NOW - 5 * min, bot: false, pinned: false, avatar: null, ...extra }
 }
 
 /** A snapshot the panel tests draw: home is busy, work is quiet, the laptop is unreachable. */

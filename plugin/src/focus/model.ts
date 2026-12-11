@@ -62,6 +62,8 @@ export type LiveStatus = 'working' | 'input' | 'done' | 'seen'
 /** idle: nothing is going on; these rows fold away. */
 export type FocusStatus = LiveStatus | 'idle'
 
+export type Job = { agent: string | null; summary: string | null; state: 'working' | 'blocked' | 'waiting'; since: number }
+
 export type FocusItem = {
   id: string
   env: string
@@ -73,6 +75,8 @@ export type FocusItem = {
   agent: string | null
   /** The agent's task or tab title, else null. */
   summary: string | null
+  /** Every agent of the workspace that works or waits, most urgent first; two jobs in one workspace are two entries. */
+  jobs: Job[]
   /** When the current status began, or the last activity of an idle row (ms). */
   since: number
   bot: boolean
@@ -251,6 +255,14 @@ export function repeatsName(line: string | null | undefined, ...names: (string |
   })
 }
 
+/** The agents of a workspace that work or wait, most urgent first. */
+export function jobsOf(agents: readonly AgentRow[]): Job[] {
+  return agents
+    .filter((a): a is AgentRow & { state: Job['state'] } => a.state === 'working' || a.state === 'blocked' || a.state === 'waiting')
+    .sort((a, b) => rank(a.state) - rank(b.state) || b.stateStartedAt - a.stateStartedAt)
+    .map((a) => ({ agent: a.agent, summary: a.task?.title?.trim() || a.title?.trim() || null, state: a.state, since: a.stateStartedAt }))
+}
+
 /** A short line for the row: the agent's task, else its tab title. */
 export function summaryOf(agents: readonly AgentRow[]): { agent: string | null; summary: string | null; since: number | null } {
   const ordered = [...agents].sort((a, b) => rank(a.state) - rank(b.state) || b.stateStartedAt - a.stateStartedAt)
@@ -351,6 +363,7 @@ function toItem(source: Source, status: FocusStatus, pinned: boolean, now: numbe
     status,
     agent: info.agent,
     summary: info.summary,
+    jobs: live ? jobsOf(source.agents) : [],
     since: live ? (info.since ?? (lastActivity || now)) : (status === 'done' && finishedAt) || lastActivity || (status === 'idle' ? 0 : now),
     bot: source.bot,
     pinned,

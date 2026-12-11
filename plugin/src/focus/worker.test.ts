@@ -418,3 +418,21 @@ test('a finished mark goes when the workspace has no terminal left', async () =>
   assert.equal(snap.counts.done, 0)
   assert.deepEqual(statusOfRow(snap), ['idle'])
 })
+
+test('two agents working in one workspace are two jobs, each listed', async () => {
+  const two = {
+    agents: [
+      { terminalId: 't1', title: 'claude', agent: 'claude', state: 'working', stateStartedAt: 900, task: { title: 'Fix the login bug' } },
+      { terminalId: 't2', title: 'codex', agent: 'codex', state: 'working', stateStartedAt: 800, task: { title: 'Write the tests' } }
+    ]
+  }
+  const host = await start()
+  await focus('elsewhere')
+  host.respond('agents.list', two)
+  const snap = await fresh()
+  const item = snap.environments[0]!.active[0]!
+  assert.equal(snap.counts.working, 1)
+  assert.deepEqual(item.jobs.map((j) => j.summary), ['Fix the login bug', 'Write the tests'])
+  const tooltip = (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip
+  assert.match(tooltip, /Fix login \(2개\)/)
+})

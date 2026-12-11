@@ -259,3 +259,16 @@ test('a bot with a mascot shows the picture; one without shows its initial', asy
   assert.equal(panelModule.initialOf('x봇'), 'X')
   assert.equal(panelModule.initialOf('👑'), '?')
 })
+
+test('a workspace with two jobs shows both, and how many', async () => {
+  const base = threeEnvironments.environments[0]!.active[1]!
+  const jobs = [
+    { agent: 'claude', summary: 'Fix the login bug', state: 'working' as const, since: 1 },
+    { agent: 'codex', summary: 'Write the tests', state: 'working' as const, since: 2 }
+  ]
+  const env = { ...threeEnvironments.environments[0]!, active: [{ ...base, jobs }] }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, environments: [env, ...threeEnvironments.environments.slice(1)] }), locale: 'en' })
+  assert.ok(panel.find({ text: /Fix the login bug/ }))
+  assert.ok(panel.find({ text: /Write the tests/ }))
+  assert.ok(panel.find({ text: /×2/ }))
+})

@@ -196,10 +196,13 @@ function Line({ item }: { item: FocusItem }) {
   // A bot's agent often names its own chat after the bot; say it once, in the title.
   const said = item.summary ?? item.agent
   const detail = item.bot && repeatsName(said, item.name, item.title) ? null : said
+  // Two or more jobs in one workspace: one line each (three at most), so none is hidden.
+  const many = item.jobs.length > 1
   const age =
     item.since > 0 ? (
       <Box shrink={false}>
         <Text muted size="xs">
+          {item.jobs.length > 1 ? `×${item.jobs.length} ` : ''}
           <RelativeTime at={item.since} format="duration" muted />
         </Text>
       </Box>
@@ -260,9 +263,22 @@ function Line({ item }: { item: FocusItem }) {
         </Box>
         {age}
       </Box>
-      {detail ? (
-        <Text muted size="xs" truncate>
-          {detail}
+      {many
+        ? item.jobs.slice(0, 3).map((job, n) => (
+            <Text key={n} muted={job.state === 'working'} tone={job.state === 'working' ? undefined : 'warning'} size="xs" truncate>
+              {job.state === 'working' ? '●' : '!'} {job.summary ?? job.agent ?? labels.working}
+            </Text>
+          ))
+        : detail
+          ? (
+              <Text muted size="xs" truncate>
+                {detail}
+              </Text>
+            )
+          : null}
+      {many && item.jobs.length > 3 ? (
+        <Text muted size="xs">
+          +{item.jobs.length - 3}
         </Text>
       ) : null}
     </Stack>

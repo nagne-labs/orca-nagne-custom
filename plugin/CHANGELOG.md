@@ -2,6 +2,22 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.6.3
+
+### Fixed: two jobs under one project showed as one
+
+- Symptom (owner): "같은 프로젝트 아래 두 개의 job 이 돌고 있어도 표현이 안되네."
+- Cause: a row is one workspace, and `summaryOf()` in `src/focus/model.ts` keeps only the first agent of
+  it (most urgent, then newest). Two agents working in one workspace showed one spinner, one summary line and
+  counted once; the second job was invisible. (Two workspaces of one project were already two rows, titled
+  `project · workspace`.)
+- Fix: `jobsOf()` lists every working, blocked or waiting agent of the workspace in `FocusItem.jobs`
+  (`toItem()`); `Line()` in `src/focus/panel.tsx` shows one line per job (three at most, then `+N`) and
+  `×N` before the age; the status bar tooltip adds `(N개)` to such a row (`tooltipText()`). The counts
+  (`작업 N`) still count workspaces, not jobs. Tests: `worker.test.ts`, `panel.test.tsx`.
+- Known limit: Orca reports one `state` per agent, so a row with one waiting and one working job is
+  `기다림` for the whole row; each job line is marked `!` or `●`.
+
 ## 0.6.2
 
 ### Fixed: a closed terminal or an exited agent stays alive in the list
