@@ -2,6 +2,31 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.7.2
+
+### Fixed: pressing a bot folder of a paired server gave an error
+
+- Symptom (owner pasted it): "Activating a folder workspace from the CLI is not supported yet. Open it
+  from the Orca sidebar, or inspect it with orca worktree show --worktree
+  folder:5536a70f-43c8-4bac-b30b-0d491a88f808 --json." The folder is the home Mac's bot folder
+  (👑 Bob-bot); pressing a bot row or a row under a bot folder on a paired server showed this as a red error.
+- Cause: the `focus.open` handler in `src/focus/worker.ts` ran `orca worktree activate --environment <id>`
+  for every row of a paired server (`remote.open()` in `src/focus/remote.ts`), and Orca's CLI refuses a
+  `folder:` workspace.
+- Fix: `folderHint()` in `worker.ts` recognizes a paired server's `folder:` row (the selector Orca gives
+  it) and `focus.open` and the status bar buttons (`go()`) no longer call the CLI for it; they answer
+  `{ opened: false, hint }` with `이 항목은 <기기 이름>의 Orca 사이드바에서 열어 주세요`, which `open()` in
+  `src/focus/panel.tsx` shows as a note (`notice`), not an error. Folder workspaces of this PC still open
+  through `workspace.open`. Ordinary (worktree) rows of a paired server still open through the CLI as before
+  (tests: opens `worktree activate`, a folder does not).
+- Other ways to open it, investigated: the CLI has no way to open a folder workspace of another
+  computer (the message above says so); the plugin API `workspace.open` takes an id of this Orca's own
+  list, and `workspace.list` returns no row of a paired server on Orca 1.4.304 (its docs say it lists every host,
+  which it does not do here), so there is nothing to pass it. A same-project row on this PC could not be
+  matched reliably, so it is not tried.
+- Tests: `worker.test.ts` (folder row: no CLI call, hint; status bar button: hint), `panel.test.tsx` (the note is
+  shown, not an error).
+
 ## 0.7.1
 
 (The owner asked for "0.6.3"; that number is taken, so this is 0.7.1.)

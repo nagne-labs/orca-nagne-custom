@@ -350,6 +350,8 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   /** Shows a workspace in Orca: here with `workspace.open`, on a paired server through the CLI. */
   async function go(item: FocusItem): Promise<string> {
     finished = acknowledge(finished, item.id)
+    const hint = folderHint(item.env, item.id)
+    if (hint) return hint
     if (item.env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: item.id })
     else if (deps.remote) await deps.remote.open(item.env, selectorOf(item.env, item.id), (await readSettings(orca)).orcaCli)
     else return 'not available here'
@@ -415,10 +417,19 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     for (const id of [previous, next]) if (id) finished = acknowledge(finished, id)
   }
 
+  /** The sentence for a folder workspace (a bot's home, say) of a paired server: Orca's CLI cannot open it. */
+  function folderHint(env: string, id: string): string | null {
+    if (env === LOCAL_ENV || !selectorOf(env, id).startsWith('folder:')) return null
+    const name = snapshot?.environments.find((s) => s.id === env)?.name ?? env
+    return `이 항목은 ${name}의 Orca 사이드바에서 열어 주세요 (폴더 워크스페이스는 다른 기기에서 열 수 없습니다)`
+  }
+
   orca.panels.handle('focus.open', async ({ id }) => {
     await load()
     finished = acknowledge(finished, id)
     const env = envOf.get(id) ?? LOCAL_ENV
+    const hint = folderHint(env, id)
+    if (hint) return { opened: false, hint }
     if (env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: id })
     else if (deps.remote) await deps.remote.open(env, selectorOf(env, id), (await readSettings(orca)).orcaCli)
     else return { opened: false }

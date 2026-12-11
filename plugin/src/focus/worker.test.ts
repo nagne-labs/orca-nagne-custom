@@ -467,3 +467,27 @@ test('the last snapshot is kept in plugin storage', async () => {
   const stored = host.data().storage['focus.snapshot'] as { environments: unknown[] } | undefined
   assert.ok(stored && Array.isArray(stored.environments))
 })
+
+test('a folder workspace of a paired server is not opened through the CLI, and says where to open it', async () => {
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+  const host = await start({ remote, settings: { environments: 'orca-Work = 🏢 회사' } })
+  const snap = await fresh()
+  const folder = snap.bots.folded[0]!
+  assert.ok(folder.id.startsWith('e-work folder:'))
+  const answer = await worker!.request('focus.open', { id: folder.id })
+  assert.equal(answer.opened, false)
+  assert.match(answer.hint ?? '', /🏢 회사.*사이드바/)
+  assert.deepEqual(opened, [])
+  assert.equal(host.callsOf('workspace.open').length, 0)
+  assert.deepEqual(worker!.refusals, [])
+})
+
+test('the same folder through the status bar button gives the hint instead of an error', async () => {
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+  await start({ remote, settings: { environments: 'orca-Work = 🏢 회사' } })
+  const snap = await fresh()
+  await worker!.request('focus.pin', { id: snap.bots.folded[0]!.id, pinned: true })
+  const result = await worker!.command('focus.go1')
+  assert.match(String(result), /사이드바/)
+  assert.deepEqual(opened, [])
+})

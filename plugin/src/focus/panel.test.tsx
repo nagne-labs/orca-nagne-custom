@@ -295,3 +295,13 @@ test('the refresh button turns into a spinner while the read is under way, then 
   assert.equal(panel.find({ type: 'Spinner', label: 'Loading…' }), null)
   assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
 })
+
+test('pressing a row the worker could not open shows its hint as a note, not an error', async () => {
+  const hint = '이 항목은 🏢 회사의 Orca 사이드바에서 열어 주세요'
+  const host = mockHost({ requests: { 'focus.list': () => threeEnvironments, 'focus.open': () => ({ opened: false, hint }) } })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  await panel.press({ role: 'button', text: /Payment webhook retry/ })
+  assert.ok(panel.find({ text: hint }))
+  assert.equal(panel.find({ text: /Something went wrong/ }), null)
+  assert.deepEqual(panel.errors, [])
+})

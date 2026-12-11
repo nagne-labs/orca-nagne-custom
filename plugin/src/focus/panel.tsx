@@ -32,6 +32,8 @@ const snapshot = atom<FocusSnapshot | null>(null)
 const failure = atom<string | null>(null)
 /** A read is under way (the paired servers can take seconds): the refresh button turns. */
 const refreshing = atom(false)
+/** A short note that is not an error, e.g. a folder workspace of another computer cannot be opened from here. */
+const notice = atom<string | null>(null)
 
 /** The workspace Orca shows now, for the row highlight. */
 const focused = atom<string | null>(null)
@@ -136,7 +138,10 @@ async function load(refresh: boolean, retries = RETRIES): Promise<void> {
 let stopped = false
 
 function open(item: FocusItem): void {
-  void plugin.request('focus.open', { id: item.id }).then(() => set(failure, null), fail)
+  void plugin.request('focus.open', { id: item.id }).then((answer) => {
+    set(failure, null)
+    set(notice, answer.hint ?? null)
+  }, fail)
 }
 
 /** Which section's name is being edited (its environment id), and the text typed so far. */
@@ -463,6 +468,7 @@ export default function Panel() {
       )}
     </Row>
   )
+  const note = read(notice) ? <Callout tone="neutral">{read(notice)}</Callout> : null
   const problem = error ? (
     <Callout tone="danger" title={labels.failed}>
       {error}
@@ -485,6 +491,7 @@ export default function Panel() {
       <Stack gap="sm">
         {header}
         {problem}
+        {note}
         <EmptyState icon="check" title={labels.empty} description={labels.emptyHint} />
       </Stack>
     )
@@ -493,6 +500,7 @@ export default function Panel() {
     <Stack gap="md">
       {header}
       {problem}
+      {note}
       <Bots bots={data.bots} />
       {data.environments.map((section) => (
         <Environment key={section.id} section={section} />
