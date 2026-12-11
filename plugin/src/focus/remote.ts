@@ -1,8 +1,8 @@
 // Paired Orca environments (the "회사" or "맥북" Orca this one is paired with). The plugin API's
 // `workspace.list` returns only this Orca's own workspaces (checked on Orca 1.4.304), so these are
 // read through the Orca CLI, which reaches a paired server with `--environment`. Drop this file
-// when `workspace.list` starts returning `runtime:` hosts. (A paired server's folder workspace is opened
-// with `workspace.open` and its `folder:<id>`, not here: the CLI cannot activate folders.)
+// when `workspace.list` starts returning `runtime:` hosts. Rows are only read here, never opened: the CLI's
+// `worktree activate --environment` changes that machine's own window, not this one.
 import { execFile } from 'node:child_process'
 import type { AgentRow, EnvMeta, Source, WorkspaceRow } from './model'
 
@@ -11,8 +11,6 @@ export type RemoteRead = { envs: EnvMeta[]; sources: Source[] }
 export interface RemoteSource {
   /** Every paired environment with its workspaces; an unreachable one comes back with `error`. */
   read(cli?: string): Promise<RemoteRead>
-  /** Asks Orca to show a worktree of a paired environment (not a folder workspace: the CLI refuses those). */
-  open(envId: string, selector: string, cli?: string): Promise<void>
   /** Shows this plugin's Focus panel in Orca's right sidebar; opening it twice leaves it open. */
   showPanel(cli?: string): Promise<void>
 }
@@ -172,9 +170,6 @@ export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun =
     },
     async showPanel(override) {
       await run(override?.trim() || defaultCli, ['plugin', 'open', PANEL_PLUGIN, '--panel', 'focus'])
-    },
-    async open(envId, selector, override) {
-      await run(override?.trim() || defaultCli, ['worktree', 'activate', '--environment', envId, '--worktree', selector])
     }
   }
 }
