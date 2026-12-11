@@ -3,7 +3,7 @@
 Personal customizations for [Orca](https://orca.dev), in two parts. [한국어](README.ko.md)
 
 - **Sidebar presets** (repository root): a two-environment sidebar, macOS tab shortcuts and worktree defaults. Static files and one script; nothing to install.
-- **Focus panel plugin** ([`plugin/`](plugin/README.md)): an Orca plugin with one sidebar panel that lists this Mac and each paired Orca server as its own section. Workspaces where an agent is working, needs you, or finished show up; quiet ones fold away. Work quiet for 3 days or more folds; starred workspaces and bots stay on top.
+- The **Focus panel plugin** ([`plugin/`](plugin/README.md)) groups workspaces by machine. It shows agents that are working, waiting for you, or finished since your last visit. Quiet workspaces fold away immediately. Starred workspaces and bots stay on top.
 
 ![Focus panel](plugin/docs/focus-panel.png)
 
@@ -50,7 +50,14 @@ When one project runs on both hosts, register a checkout of the same Git remote 
 
 Needs Orca 1.4.259 or newer with plugins turned on (Settings → Plugins). The plugin lives in `plugin/`, not at the repository root, so install that folder.
 
-From a local clone:
+To get a fresh copy, run the following commands. If you already have a clone, start the installation from its root.
+
+```sh
+git clone https://github.com/nagne-labs/orca-nagne-custom.git
+cd orca-nagne-custom
+```
+
+Review the access Orca prints and use the fingerprint from its approval command.
 
 ```sh
 orca plugin install "$PWD/plugin"                                  # prints what it may access and a fingerprint
@@ -58,11 +65,9 @@ orca plugin install "$PWD/plugin" --approve <fingerprint printed above>
 orca plugin open local.nagne-custom --panel focus
 ```
 
-From GitHub (once pushed):
+For a folder install, update your checkout and run `orca plugin update local.nagne-custom`.
 
-```sh
-orca plugin install https://github.com/ggleebwg-stack/orca-nagne-custom/tree/main/plugin
-```
+The **Focus** status bar button shows totals across machines. Shortcuts beside it open workspaces in this window, prioritizing requests for input, then finished work, then running agents. Set **Status bar workspace shortcuts** to 0–3. Choose 0 to keep just the totals button.
 
 Settings, access, and development commands: [plugin/README.md](plugin/README.md).
 

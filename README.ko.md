@@ -3,7 +3,7 @@
 [Orca](https://orca.dev) 개인 설정 모음으로, 두 부분으로 나뉩니다. [English](README.md)
 
 - **사이드바 프리셋**(저장소 루트): 집·회사 프로젝트 그룹, Mac 탭 단축키, 작업 공간 기본값. 정적 파일과 스크립트 하나이며 설치가 필요 없습니다.
-- **Focus 패널 플러그인**([`plugin/`](plugin/README.md)): 이 Mac과 페어링한 Orca 서버를 환경별 섹션으로 보여주는 Orca 플러그인 패널입니다. 에이전트가 작업 중이거나, 내 입력을 기다리거나, 끝난 워크스페이스는 보이고 비활성은 접힙니다. 3일 넘게 쉰 작업은 접히고, 별을 켠 프로젝트와 봇은 항상 위에 보입니다.
+- **Focus 패널 플러그인**([`plugin/`](plugin/README.md))은 이 컴퓨터와 페어링한 Orca 서버의 작업을 기기별로 보여줍니다. 에이전트가 작업 중이거나, 내 입력을 기다리거나, 끝난 뒤 아직 확인하지 않은 워크스페이스가 보입니다. 비활성 작업은 바로 접히고, 별을 켠 프로젝트와 봇은 항상 위에 보입니다.
 
 ![Focus 패널](plugin/docs/focus-panel.png)
 
@@ -50,7 +50,14 @@ node bin/sidebar.mjs work --environment "<회사 런타임 별칭>" --all
 
 Orca 1.4.259 이상에서 플러그인을 켜야 합니다(Settings → Plugins). 플러그인은 저장소 루트가 아니라 `plugin/` 폴더에 있으므로 그 폴더를 설치합니다.
 
-로컬 클론에서:
+저장소를 처음 받을 때는 아래 명령을 실행합니다. 이미 받은 경우 저장소 루트에서 설치 단계로 넘어갑니다.
+
+```sh
+git clone https://github.com/nagne-labs/orca-nagne-custom.git
+cd orca-nagne-custom
+```
+
+설치할 때는 Orca가 표시하는 권한을 확인하고 승인 명령에 해당 지문을 사용합니다.
 
 ```sh
 orca plugin install "$PWD/plugin"                                  # 접근 권한과 지문(fingerprint)을 출력
@@ -58,11 +65,9 @@ orca plugin install "$PWD/plugin" --approve <위에서 출력된 지문>
 orca plugin open local.nagne-custom --panel focus
 ```
 
-GitHub에서(푸시 후):
+같은 폴더에서 설치한 플러그인은 소스를 갱신한 뒤 `orca plugin update local.nagne-custom`으로 업데이트합니다.
 
-```sh
-orca plugin install https://github.com/ggleebwg-stack/orca-nagne-custom/tree/main/plugin
-```
+하단 **Focus** 버튼은 모든 기기의 작업 수를 보여줍니다. 옆에는 이 창에서 열 수 있는 작업만 입력 필요, 완료, 작업 중 순서로 표시됩니다. 설정의 **Status bar workspace shortcuts**에서 바로가기를 0~3개로 조절할 수 있습니다. 0을 선택하면 합계 버튼만 남습니다.
 
 설정, 권한, 개발 명령은 [plugin/README.md](plugin/README.md)에 있습니다.
 

@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.7.7",
-  "description": "Personal Orca customizations. First one: a Focus panel with one section per environment (this Mac and paired Orca servers) where live and recent workspaces are listed, work quiet for days folds away, starred workspaces and bots stay on top, and bots show their pictures.",
+  "version": "0.8.0",
+  "description": "Focus groups live workspaces by machine, folds quiet ones away, and keeps starred workspaces and bots on top. The status bar shows totals and up to three shortcuts to workspaces that open in this window.",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.259"
@@ -120,6 +120,15 @@
         "default": "👑 Bob-bot = H1\n감사봇 = N1\n유튜브봇 = L2\n야귀봇 = K2\n비서 = P3\nX봇 = H1",
         "multiline": true,
         "placeholder": "비서 = P3"
+      },
+      {
+        "key": "statusBarShortcuts",
+        "title": "Status bar workspace shortcuts",
+        "description": "Maximum number of workspaces to show beside Focus. Choose 0 to keep only the totals. Shortcuts open in this window, with work waiting for you first.",
+        "type": "integer",
+        "default": 3,
+        "minimum": 0,
+        "maximum": 3
       },
       {
         "key": "seenLingerMinutes",
