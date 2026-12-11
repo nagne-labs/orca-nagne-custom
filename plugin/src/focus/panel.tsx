@@ -446,6 +446,9 @@ function Bots({ bots }: { bots: BotSection }) {
   )
 }
 
+/** Orca draws an sm IconButton 32 px square (`icon-sm`); the refresh slot keeps that size while it spins. */
+export const REFRESH_SLOT = 32
+
 export default function Panel() {
   const labels = t()
   const data = read(snapshot)
@@ -457,11 +460,16 @@ export default function Panel() {
         {data && data.counts.done > 0 ? <Badge tone="success">{`${labels.done} ${data.counts.done}`}</Badge> : null}
         {data && data.counts.working > 0 ? <Badge tone="accent">{`${labels.working} ${data.counts.working}`}</Badge> : null}
       </Row>
-      {read(refreshing) ? (
-        <Spinner label={labels.loading} />
-      ) : (
-        <IconButton icon="refresh" label={labels.refresh} variant="ghost" size="sm" onPress={() => load(true)} />
-      )}
+      {/* One 32 px slot, the size of an sm IconButton, for both states: a refresh swaps only the glyph inside
+          it, so the header keeps its height and nothing below it moves. The spinner's label is for screen
+          readers only; a visible "Loading…" next to it made the header shorter and the rows jump (0.7.5). */}
+      <Box width={REFRESH_SLOT} height={REFRESH_SLOT} align="center" justify="center" shrink={false}>
+        {read(refreshing) ? (
+          <Spinner label={labels.loading} labelHidden />
+        ) : (
+          <IconButton icon="refresh" label={labels.refresh} variant="ghost" size="sm" onPress={() => load(true)} />
+        )}
+      </Box>
     </Row>
   )
   const problem = error ? (
