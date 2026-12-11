@@ -36,7 +36,13 @@ const list = (...workspaces: unknown[]) => ({ workspaces, truncated: false })
 const agents = { agents: [{ terminalId: 't1', title: 'claude', agent: 'claude', state: 'working', stateStartedAt: 900, task: { title: 'Fix the login bug' } }] }
 
 /** The worker as `src/worker.ts` starts it, with a stand-in for the paired environments. */
-async function start(options: { settings?: Record<string, unknown>; remote?: RemoteSource; workspaces?: unknown; projects?: unknown[] } = {}) {
+async function start(options: {
+  settings?: Record<string, unknown>
+  storage?: Record<string, unknown>
+  remote?: RemoteSource
+  workspaces?: unknown
+  projects?: unknown[]
+} = {}) {
   const host = mockHost({
     results: {
       'workspace.list': options.workspaces ?? list(row('working', false)),
@@ -44,7 +50,8 @@ async function start(options: { settings?: Record<string, unknown>; remote?: Rem
       'workspace.open': { opened: true },
       'project.list': { projects: options.projects ?? [], truncated: false }
     },
-    settings: (options.settings ?? {}) as never
+    settings: (options.settings ?? {}) as never,
+    storage: (options.storage ?? {}) as never
   })
   let feature: { dispose(): void } | undefined
   worker = await mountWorker(
@@ -62,6 +69,10 @@ async function start(options: { settings?: Record<string, unknown>; remote?: Rem
 }
 
 const fresh = () => worker!.request('focus.list', { refresh: true })
+function lastButton(id: string) {
+  const updates = worker!.host.callsOf('statusBar.update') as { id: string; text?: string; visible?: boolean; tooltip?: string }[]
+  return updates.filter((u) => u.id === id).at(-1)
+}
 /** Orca shows this workspace now, as when you click it in the sidebar. */
 const focus = (workspaceId: string) => worker!.emit('workspace.changed', { context: { workspaceId, branch: 'b', displayName: workspaceId, terminals: [] } })
 
@@ -145,6 +156,14 @@ test('pressing a done row opens it and clears the mark', async () => {
   assert.deepEqual(statusOfRow(await workThenStop(host)), ['done'])
   await worker!.request('focus.open', { id: 'ws-1' })
   assert.deepEqual(statusOfRow(await fresh()), ['idle'])
+})
+
+test('an unsuccessful shortcut does not clear a finished mark', async () => {
+  const host = await start()
+  await workThenStop(host)
+  host.respond('workspace.open', () => { throw new Error('could not open') })
+  await assert.rejects(worker!.command('focus.go1'), /could not open/)
+  assert.equal((await fresh()).counts.done, 1)
 })
 
 test('a workspace that finished on screen stays done until you leave it', async () => {
@@ -450,11 +469,9 @@ test('status bar buttons go straight to the most urgent workspaces, and hide whe
   const host = await start()
   await focus('elsewhere')
   await fresh()
-  const updates = () => host.callsOf('statusBar.update') as unknown as { id: string; text?: string; visible?: boolean }[]
-  const last = (id: string) => updates().filter((u) => u.id === id).at(-1)
-  assert.equal(last('focus-1')?.text, '● Fix login')
-  assert.equal(last('focus-1')?.visible, true)
-  assert.equal(last('focus-2')?.visible, false)
+  assert.equal(lastButton('focus-1')?.text, '● Fix login')
+  assert.equal(lastButton('focus-1')?.visible, true)
+  assert.equal(lastButton('focus-2')?.visible, false)
 
   await worker!.command('focus.go1')
   assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: 'ws-1' })
@@ -463,10 +480,108 @@ test('status bar buttons go straight to the most urgent workspaces, and hide whe
   host.respond('agents.list', { agents: [] })
   host.respond('workspace.list', list(row('inactive', false)))
   await fresh()
-  assert.equal(last('focus-1')?.text, '✓ Fix login')
+  assert.equal(lastButton('focus-1')?.text, '✓ Fix login')
   await focus('ws-1')
   await fresh()
-  assert.equal(last('focus-1')?.visible, false)
+  assert.equal(lastButton('focus-1')?.visible, false)
+})
+
+test('an urgent remote worktree counts but leaves the only shortcut for a workspace that opens here', async () => {
+  const sources = sourcesFromPs('e-work', psResult)
+  const urgent = sources.find((s) => s.ws.status?.state === 'working')!
+  urgent.ws.status!.state = 'permission'
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources }))
+  const host = await start({ remote, settings: { statusBarShortcuts: 1, environments: 'local = Home' } })
+  await fresh()
+  assert.equal(lastButton('focus')?.text, 'Focus ● 작업 1 · 기다림 1')
+  assert.match(lastButton('focus')!.tooltip!, /^• orca-Work · server-task/)
+  assert.equal(lastButton('focus-1')?.tooltip, 'Home · api · Fix login')
+  assert.equal(lastButton('focus-2')?.visible, false)
+  await worker!.command('focus.go1')
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'ws-1' }])
+
+  host.respond('workspace.list', list())
+  await fresh()
+  assert.equal(lastButton('focus')?.text, 'Focus ● 기다림 1')
+  assert.equal(lastButton('focus-1')?.visible, false)
+  assert.equal(await worker!.command('focus.go1'), 'nothing to go to')
+})
+
+test('changing the shortcut limit updates the buttons and commands without changing the panel or totals', async () => {
+  const workspaces = list(...['a', 'b', 'c', 'd'].map((id) => row('working', false, { id, name: id })))
+  const host = await start({ workspaces })
+  await fresh()
+  const posts = worker!.posts.length
+  assert.equal(lastButton('focus-3')?.visible, true)
+  for (const limit of [2, 0, 1, 3]) {
+    host.respond('settings.get', { settings: { statusBarShortcuts: limit } })
+    await fresh()
+    assert.equal(worker!.posts.length, posts)
+    assert.equal(lastButton('focus')?.text, 'Focus ● 작업 4')
+    for (const n of [1, 2, 3]) {
+      assert.equal(lastButton(`focus-${n}`)?.visible, n <= limit)
+      if (n > limit) assert.equal(await worker!.command(`focus.go${n}`), 'nothing to go to')
+    }
+  }
+  assert.deepEqual(host.callsOf('workspace.open'), [])
+  await worker!.command('focus.go3')
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'c' }])
+})
+
+test('a restart restores buttons and their commands even if the saved panel needs no change', async () => {
+  const host = await start()
+  await fresh()
+  const storage = host.data().storage
+  await worker!.deactivate()
+  const again = await start({ storage })
+  await fresh()
+  assert.equal(worker!.posts.length, 0)
+  assert.equal(lastButton('focus')?.text, 'Focus ● 작업 1')
+  assert.equal(lastButton('focus-1')?.text, '● Fix login')
+  assert.equal(lastButton('focus-2')?.visible, false)
+  await worker!.command('focus.go1')
+  assert.deepEqual(again.callsOf('workspace.open'), [{ workspaceId: 'ws-1' }])
+})
+
+test('a failed button update disables its command and retries only that slot on an unchanged refresh', async () => {
+  const host = await start()
+  host.respond('statusBar.update', ({ id }: { id: string }) => {
+    if (id === 'focus-1') throw new Error('temporarily unavailable')
+    return { ok: true }
+  })
+  await fresh()
+  assert.equal(await worker!.command('focus.go1'), 'nothing to go to')
+  const before = host.callsOf('statusBar.update').length
+  host.respond('statusBar.update', { ok: true })
+  await fresh()
+  assert.deepEqual(host.callsOf('statusBar.update').slice(before), [lastButton('focus-1')])
+  await worker!.command('focus.go1')
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'ws-1' }])
+})
+
+test('a replacement with the same display text still changes the shortcut destination', async () => {
+  const host = await start()
+  await fresh()
+  const before = host.callsOf('statusBar.update').length
+  host.respond('workspace.list', list(row('working', false, { id: 'ws-2' })))
+  await fresh()
+  assert.equal(host.callsOf('statusBar.update').length, before)
+  await worker!.command('focus.go1')
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'ws-2' }])
+})
+
+test('cached remote rows use the correct environment before the first live refresh', async () => {
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+  const host = await start({ remote })
+  const snap = await fresh()
+  const storage = host.data().storage
+  await worker!.deactivate()
+  const again = await start({ remote, storage })
+  const id = snap.environments[1]!.active[0]!.id
+  const folder = snap.bots.folded[0]!.id
+  assert.deepEqual(await worker!.request('focus.open', { id }), { opened: false })
+  assert.deepEqual(await worker!.request('focus.open', { id: folder }), { opened: true })
+  assert.deepEqual(again.callsOf('workspace.open'), [{ workspaceId: folder.slice('e-work '.length) }])
 })
 
 test('the last snapshot is kept in plugin storage', async () => {
