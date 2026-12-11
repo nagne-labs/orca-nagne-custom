@@ -8,15 +8,18 @@ import {
   advanceSeen,
   allItems,
   buildSnapshot,
+  IDLE_ROW_CAP,
   isBotWorkspace,
   liveStatus,
   LOCAL_ENV,
   localName,
+  matchesQuery,
   newlyDone,
   parseEnvLabels,
+  reconcileCompletions,
   watchedItems,
-  withFinished,
   type AgentRow,
+  type CompletionState,
   type EnvMeta,
   type FinishedMemory,
   type FocusItem,
@@ -53,7 +56,14 @@ const SNAPSHOT_KEY = 'focus.snapshot'
 const HEARTBEAT_MS = 60_000
 const DEBOUNCE_MS = 300
 
-type Stored = { seen: SeenMemory; done: string[]; busy?: string[]; finished?: FinishedMemory }
+type Stored = {
+  seen: SeenMemory
+  done: string[]
+  input?: string[]
+  busy?: string[]
+  finished?: FinishedMemory
+  completions?: CompletionState
+}
 
 type Settings = {
   seenLingerMinutes: number
@@ -61,6 +71,7 @@ type Settings = {
   environments: string
   pairedEnvironments: boolean
   notifyOnDone: boolean
+  notifyOnInput: boolean
   orcaCli: string
   botMascots: string
 }
@@ -78,6 +89,7 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
     environments: typeof all.environments === 'string' ? all.environments : '',
     pairedEnvironments: all.pairedEnvironments !== false,
     notifyOnDone: all.notifyOnDone === true,
+    notifyOnInput: all.notifyOnInput === true,
     orcaCli: typeof all.orcaCli === 'string' ? all.orcaCli.trim() : '',
     botMascots: typeof all.botMascots === 'string' ? all.botMascots : DEFAULT_MASCOTS
   }
@@ -167,8 +179,12 @@ const NO_REMOTE: RemoteRead = { envs: [], sources: [] }
 
 export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource; avatars?: AvatarSource } = {}): { dispose(): void } {
   let snapshot: FocusSnapshot | null = null
+  let quietOverflow: FocusItem[] | undefined
   let previousDone = new Set<string>()
+  let previousInput = new Set<string>()
   let previousBusy = new Set<string>()
+  let completions: CompletionState = { sequence: 0, rows: {} }
+  const pendingSeen = new Map<string, number>()
   let seen: SeenMemory = {}
   let finished: FinishedMemory = {}
   let pins: string[] = []
@@ -195,8 +211,10 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     if (stored) {
       seen = stored.seen ?? {}
       previousDone = new Set(stored.done ?? [])
+      previousInput = new Set(stored.input ?? [])
       previousBusy = new Set(stored.busy ?? [])
       finished = stored.finished ?? {}
+      completions = stored.completions ?? completions
     }
     // The snapshot of the last run, so a restarted worker has something to show until its first read.
     const storedSnapshot = (await orca.storage.get(SNAPSHOT_KEY)) as FocusSnapshot | null
@@ -209,6 +227,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   function readRemote(): Promise<void> {
     remoteRunning ??= (async () => {
       try {
+        await load()
         const settings = await readSettings(orca)
         if (!deps.remote || !settings.pairedEnvironments) {
           remote = NO_REMOTE
@@ -218,7 +237,8 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         orca.log(`focus: paired environments not read: ${message}`)
-        remote = { envs: remote.envs.map((env) => ({ ...env, error: message })), sources: [] }
+        const known = remote.envs.length ? remote.envs : snapshot?.environments.filter((s) => !s.here) ?? []
+        remote = { envs: known.map(({ id, name }) => ({ id, name, error: message })), sources: [] }
       } finally {
         remoteRead = true
         remoteRunning = null
@@ -280,10 +300,16 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     // A workspace whose terminals are all closed (the agent was left with `exit` and the terminal
     // closed) has nothing left to look at: its finished mark goes.
     for (const source of sources) if (source.ws.status?.terminalCount === 0) finished = acknowledge(finished, source.ws.id)
-    const live = withFinished(raw, finished)
+    const result = reconcileCompletions(sources, raw, finished, completions, pendingSeen, unreadable)
+    const { live } = result
+    finished = result.remaining
+    completions = result.completions
+    pendingSeen.clear()
     seen = advanceSeen(previousDone, live, seen, now, settings.seenLingerMinutes)
 
+    const overflow: FocusItem[] = []
     const next = buildSnapshot({
+      quietOverflow: overflow,
       envs,
       sources,
       live,
@@ -295,34 +321,44 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       now
     })
 
-    const justDone = newlyDone(previousDone, watchedItems(next))
-    if (settings.notifyOnDone && justDone.length > 0) {
+    const items = allItems(next)
+    for (const item of items) {
+      if (item.status === 'done') item.completion = completions.rows[item.id]?.token
+    }
+    const watched = watchedItems(next)
+    const justInput = settings.notifyOnInput ? watched.filter((i) => i.status === 'input' && !previousInput.has(i.id)) : []
+    const justDone = settings.notifyOnDone ? newlyDone(previousDone, watched) : []
+    if (justInput.length || justDone.length) {
+      const names = new Map(next.environments.map((s) => [s.id, s.name]))
       await Promise.allSettled(
-        justDone.slice(0, 3).map((item) =>
+        [...justInput, ...justDone].slice(0, 3).map((item) =>
           orca.host.call('notifications.show', {
-            title: `${item.name} finished`,
-            body: [item.project, item.summary].filter(Boolean).join(' · ')
+            title: item.status === 'input' ? `${item.name} needs your input` : `${item.name} finished`,
+            body: [names.get(item.env), item.project, item.summary].filter(Boolean).join(' · ')
           })
         )
       )
     }
-    const items = allItems(next)
-    previousDone = new Set(items.filter((i) => i.status === 'done').map((i) => i.id))
-    await orca.storage.set(STATE_KEY, { seen, done: [...previousDone], busy: [...previousBusy], finished })
-    await publish(next, settings.statusBarShortcuts)
+    // A failed read isn't a transition. Keep tracking all rows even when alerts are off or a bot is folded.
+    const remember = (previous: Set<string>, status: 'input' | 'done') =>
+      new Set([...previous].filter(unreadable).concat(items.filter((i) => i.status === status).map((i) => i.id)))
+    previousInput = remember(previousInput, 'input')
+    previousDone = remember(previousDone, 'done')
+    await orca.storage.set(STATE_KEY, { seen, done: [...previousDone], input: [...previousInput], busy: [...previousBusy], finished, completions })
+    const overflowChanged = quietOverflow !== undefined && JSON.stringify(quietOverflow) !== JSON.stringify(overflow)
+    quietOverflow = overflow
+    await publish(next, settings.statusBarShortcuts, overflowChanged)
     return next
   }
 
   /** What the status bar shows now; it is redrawn only when this changes. */
   let lastBar = ''
 
-  async function publish(next: FocusSnapshot, shortcutLimit: number): Promise<void> {
+  async function publish(next: FocusSnapshot, shortcutLimit: number, overflowChanged: boolean): Promise<void> {
     const changed = JSON.stringify({ ...next, generatedAt: 0 }) !== JSON.stringify({ ...snapshot, generatedAt: 0 })
     snapshot = next
-    if (changed) {
-      void Promise.resolve(orca.storage.set(SNAPSHOT_KEY, next)).catch(() => undefined)
-      orca.panels.post('focus.changed', next)
-    }
+    if (changed) void Promise.resolve(orca.storage.set(SNAPSHOT_KEY, next)).catch(() => undefined)
+    if (changed || overflowChanged) orca.panels.post('focus.changed', next)
     // The panel snapshot survives a restart. Host buttons, command targets, ages and the
     // user's shortcut limit can all change independently of that snapshot.
     await updateJumpButtons(next, shortcutLimit)
@@ -379,16 +415,16 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
    * so it opens nothing and the panel says so; no other machine's window is touched. Pressing it still
    * counts as having seen it, so a finished row there does not stay marked for good.
    */
-  async function openRow(env: string, id: string): Promise<boolean> {
-    const workspaceId = workspaceIdHere(env, id)
+  async function openRow(item: FocusItem): Promise<boolean> {
+    const workspaceId = workspaceIdHere(item.env, item.id)
     if (workspaceId !== null) await orca.host.call('workspace.open', { workspaceId })
-    finished = acknowledge(finished, id)
+    if (item.completion !== undefined) pendingSeen.set(item.id, item.completion)
     soon()
     return workspaceId !== null
   }
 
   async function go(item: FocusItem): Promise<string> {
-    return (await openRow(item.env, item.id)) ? item.title : 'not available here'
+    return (await openRow(item)) ? item.title : 'not available here'
   }
   const goCommands = Array.from({ length: JUMP_BUTTONS }, (_, n) =>
     orca.commands.register(`focus.go${n + 1}`, async () => {
@@ -445,14 +481,32 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     const previous = focused
     focused = next
     if (previous === undefined || previous === next) return
-    for (const id of [previous, next]) if (id) finished = acknowledge(finished, id)
+    for (const id of [previous, next]) {
+      const row = id && completions.rows[id]
+      if (id && row && !row.acknowledged) pendingSeen.set(id, row.token)
+    }
   }
 
   orca.panels.handle('focus.open', async ({ id }) => {
     await load()
-    const item = snapshot && allItems(snapshot).find((row) => row.id === id)
+    const item = (snapshot && allItems(snapshot).find((row) => row.id === id)) ?? quietOverflow?.find((row) => row.id === id)
     if (!item) throw new Error('Workspace no longer listed. Refresh Focus and try again.')
-    return { opened: await openRow(item.env, id) }
+    return { opened: await openRow(item) }
+  })
+  orca.panels.handle('focus.searchQuiet', async ({ query }) => {
+    if (!quietOverflow) await refresh()
+    const matches = (quietOverflow ?? []).filter((row) => matchesQuery(row, query))
+    return { items: matches.slice(0, IDLE_ROW_CAP), hidden: Math.max(0, matches.length - IDLE_ROW_CAP) }
+  })
+  orca.panels.handle('focus.markSeen', async ({ items }) => {
+    await load()
+    const requested = new Map(items.map(({ id, token }) => [id, token]))
+    const selected = snapshot ? allItems(snapshot).filter((item) =>
+      item.status === 'done' && item.completion !== undefined && requested.get(item.id) === item.completion
+    ) : []
+    if (selected.some((item) => item.env !== LOCAL_ENV)) await readRemote()
+    for (const item of selected) pendingSeen.set(item.id, item.completion!)
+    return refresh()
   })
   orca.panels.handle('focus.pin', async ({ id, pinned }) => {
     await load()

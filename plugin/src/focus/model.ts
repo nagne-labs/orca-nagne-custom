@@ -72,6 +72,8 @@ export type FocusItem = {
   name: string
   project: string
   status: FocusStatus
+  /** Identifies one completion. A later task in the same workspace gets a different value. */
+  completion?: number
   agent: string | null
   /** The agent's task or tab title, else null. */
   summary: string | null
@@ -125,6 +127,12 @@ export type SeenMemory = Record<string, number>
 
 /** Workspace id -> when we noticed its agent stop (ms). Kept until you open the workspace. */
 export type FinishedMemory = Record<string, number>
+
+export type Completion = { id: string; token: number }
+export type CompletionState = {
+  sequence: number
+  rows: Record<string, { token: number; activity: number | null; acknowledged: boolean }>
+}
 
 export type ViewOptions = {
   /** How long a done row stays after you opened it, in minutes. */
@@ -206,6 +214,45 @@ export function withFinished(live: ReadonlyMap<string, LiveStatus | null>, finis
   const next = new Map<string, LiveStatus | null>()
   for (const [id, status] of live) next.set(id, status ?? (finished[id] !== undefined ? 'done' : null))
   return next
+}
+
+/**
+ * Acknowledging a row changes only Focus. Orca can keep reporting the same unread flag,
+ * so remember which completion we saw until it clears, activity changes or work resumes.
+ * Compare requested tokens after reading the latest status, never by workspace id alone.
+ */
+export function reconcileCompletions(
+  sources: readonly Source[],
+  raw: ReadonlyMap<string, LiveStatus | null>,
+  finished: FinishedMemory,
+  previous: CompletionState,
+  requests: ReadonlyMap<string, number>,
+  unreadable: (id: string) => boolean
+) {
+  const live = withFinished(raw, finished)
+  const remaining = { ...finished }
+  const rows: CompletionState['rows'] = {}
+  let sequence = previous.sequence
+  for (const [id, row] of Object.entries(previous.rows)) if (unreadable(id)) rows[id] = row
+  for (const { ws, agents } of sources) {
+    const id = ws.id
+    if (live.get(id) !== 'done') continue
+    const old = previous.rows[id]
+    const activity = raw.get(id) === 'done'
+      ? ws.status?.lastActivityAt ?? summaryOf(agents).since
+      : null
+    // Opening a workspace can itself clear unread before we reconcile a remembered stop.
+    const same = old && (activity === old.activity || (activity === null && finished[id] !== undefined))
+    const token = same ? old.token : ++sequence
+    const acknowledged = (same && old.acknowledged) || requests.get(id) === token
+    if (acknowledged) {
+      live.set(id, null)
+      delete remaining[id]
+      if (raw.get(id) !== 'done') continue
+    }
+    rows[id] = { token, activity, acknowledged }
+  }
+  return { live, remaining, completions: { sequence, rows } }
 }
 
 /**
@@ -385,6 +432,8 @@ export function buildSnapshot(input: {
   focused?: string | null
   options: ViewOptions
   now: number
+  /** The worker keeps these for search without growing panel events or persisted snapshots. */
+  quietOverflow?: FocusItem[]
 }): FocusSnapshot {
   const { envs, sources, live, seen, options, now } = input
   const finished = input.finished ?? {}
@@ -434,6 +483,7 @@ export function buildSnapshot(input: {
     section.older.sort(byUrgency)
     if (section.older.length > IDLE_ROW_CAP) {
       section.olderHidden = section.older.length - IDLE_ROW_CAP
+      input.quietOverflow?.push(...section.older.slice(IDLE_ROW_CAP))
       section.older.length = IDLE_ROW_CAP
     }
   }
@@ -456,6 +506,14 @@ export function buildSnapshot(input: {
     focused: input.focused ?? null,
     generatedAt: now
   }
+}
+
+/** Match every word, including task titles outside the three lines shown on a row. */
+export function matchesQuery(item: FocusItem, query: string): boolean {
+  const normalize = (text: string) => text.normalize('NFC').toLowerCase()
+  const text = normalize([item.title, item.project, item.name, item.summary, item.agent,
+    ...item.jobs.flatMap((job) => [job.summary, job.agent])].join(' '))
+  return normalize(query).trim().split(/\s+/).every((word) => text.includes(word))
 }
 
 export function countStatuses(items: readonly FocusItem[]): Record<LiveStatus, number> {

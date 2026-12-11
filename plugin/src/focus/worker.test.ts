@@ -212,6 +212,136 @@ test('notifies once when an agent finishes, if the setting is on', async () => {
   assert.match((shown[0] as unknown as { title: string }).title, /Fix login/)
 })
 
+const ticket = (item: FocusItem) => ({ id: item.id, token: item.completion! })
+
+test('a batch clears only its finished rows, leaves working and waiting rows alone and never navigates', async () => {
+  const host = await start({ workspaces: list(
+    row('done', true, { id: 'a' }), row('done', true, { id: 'b' }), row('done', true, { id: 'c' }),
+    row('working', false, { id: 'w' }), row('permission', false, { id: 'p' })
+  ) })
+  host.respond('agents.list', ({ workspaceId }: { workspaceId: string }) =>
+    ['w', 'p'].includes(workspaceId) ? agents : { agents: [] })
+  const items = (await fresh()).environments[0]!.active.filter((i) => i.status === 'done' && i.id !== 'c').map(ticket)
+  assert.equal(items.length, 2)
+  const next = await worker!.request('focus.markSeen', { items: [...items, { id: 'p', token: 0 }, { id: 'missing', token: 0 }] })
+  assert.deepEqual(next.counts, { done: 1, input: 1, working: 1, seen: 0 })
+  assert.deepEqual(next.environments[0]!.active.filter((i) => i.status === 'done').map((i) => i.id), ['c'])
+  assert.equal((await fresh()).counts.done, 1)
+  assert.deepEqual(host.callsOf('workspace.open'), [])
+  assert.deepEqual(host.callsOf('notifications.show'), [])
+})
+
+test('acknowledging a remembered stop honors the seen linger and a new run gets a new completion', async () => {
+  const host = await start({ settings: { seenLingerMinutes: 15 } })
+  const item = (await workThenStop(host)).environments[0]!.active[0]!
+  const items = [ticket(item)]
+  assert.equal((await worker!.request('focus.markSeen', { items })).counts.seen, 1)
+  host.respond('agents.list', agents)
+  host.respond('workspace.list', list(row('working', false)))
+  const again = (await workThenStop(host)).environments[0]!.active[0]!
+  assert.notEqual(again.completion, item.completion)
+  assert.equal((await worker!.request('focus.markSeen', { items })).counts.done, 1)
+})
+
+test('a persistent unread flag stays acknowledged after restart and new activity is visible', async () => {
+  const workspaces = list(row('done', true))
+  const host = await start({ workspaces })
+  host.respond('agents.list', { agents: [] })
+  const items = (await fresh()).environments[0]!.active.map(ticket)
+  assert.equal((await worker!.request('focus.markSeen', { items })).counts.done, 0)
+  const storage = host.data().storage
+  await worker!.deactivate()
+  const again = await start({ workspaces, storage })
+  again.respond('agents.list', { agents: [] })
+  assert.equal((await fresh()).counts.done, 0)
+  again.respond('workspace.list', list(row('done', true, { status: { state: 'done', unread: true, terminalCount: 1, lastActivityAt: LAST + 500 } })))
+  const newer = await fresh()
+  assert.equal(newer.counts.done, 1)
+  assert.notEqual(newer.environments[0]!.active[0]!.completion, items[0]!.token)
+})
+
+test('bulk acknowledgement rechecks the latest state even without an intervening refresh', async () => {
+  const host = await start({ workspaces: list(row('done', true)) })
+  host.respond('agents.list', { agents: [] })
+  const items = (await fresh()).environments[0]!.active.map(ticket)
+  host.respond('workspace.list', list(row('done', true, { status: { state: 'done', unread: true, terminalCount: 1, lastActivityAt: LAST + 10 } })))
+  assert.equal((await worker!.request('focus.markSeen', { items })).counts.done, 1)
+  host.respond('agents.list', agents)
+  host.respond('workspace.list', list(row('working', false)))
+  assert.equal((await worker!.request('focus.markSeen', { items })).counts.working, 1)
+})
+
+test('remote bulk acknowledgement skips a lost connection and clears only after a successful read', async () => {
+  let offline = false
+  const { remote } = fakeRemote(async () => {
+    if (offline) throw new Error('temporarily offline')
+    const sources = sourcesFromPs(workEnv.id, psResult).filter((s) => s.bot)
+    return { envs: [workEnv], sources }
+  })
+  const host = await start({ remote, workspaces: list() })
+  const items = (await fresh()).bots.folded.map(ticket)
+  offline = true
+  await worker!.request('focus.markSeen', { items })
+  offline = false
+  assert.equal((await fresh()).bots.folded[0]?.status, 'done')
+  assert.equal((await worker!.request('focus.markSeen', { items })).bots.folded[0]?.status, 'idle')
+  assert.deepEqual(host.callsOf('workspace.open'), [])
+})
+
+test('input notifications default off, skip existing waits on enable, and fire once on each new wait', async () => {
+  const host = await start({ workspaces: list(row('permission', false)) })
+  await fresh()
+  host.respond('settings.get', { settings: { notifyOnInput: true } })
+  await fresh()
+  assert.deepEqual(host.callsOf('notifications.show'), [])
+  for (const n of [1, 2]) {
+    host.respond('workspace.list', list(row('working', false)))
+    await fresh()
+    host.respond('workspace.list', list(row('permission', false)))
+    await fresh()
+    await fresh()
+    const notices = host.callsOf('notifications.show') as { title: string }[]
+    assert.equal(notices.length, n)
+    assert.match(notices.at(-1)!.title, /Fix login needs your input/)
+  }
+})
+
+test('input alerts survive a restart and a paired outage without duplicate notifications', async () => {
+  let offline = false
+  const { remote } = fakeRemote(async () => {
+    if (offline) throw new Error('temporarily offline')
+    const sources = sourcesFromPs(workEnv.id, psResult)
+    sources.find((s) => s.ws.status?.state === 'working')!.ws.status!.state = 'permission'
+    return { envs: [workEnv], sources }
+  })
+  const options = { remote, settings: { notifyOnInput: true }, workspaces: list() }
+  const host = await start(options)
+  await fresh()
+  assert.equal(host.callsOf('notifications.show').length, 1)
+  const storage = host.data().storage
+  await worker!.deactivate()
+  offline = true
+  const again = await start({ ...options, storage })
+  await fresh()
+  offline = false
+  assert.equal((await fresh()).counts.input, 1)
+  assert.deepEqual(again.callsOf('notifications.show'), [])
+})
+
+test('quiet search covers rows beyond the preview without including hidden projects', async () => {
+  const recent = Array.from({ length: 30 }, (_, i) => row('inactive', false, { id: `recent-${i}`, name: `A ${i}` }))
+  const host = await start({
+    workspaces: list(...recent, row('inactive', false, { name: 'Z Archived task' }),
+      row('inactive', false, { id: 'secret', name: 'Z Archived secret', projectId: 'private' })),
+    projects: [{ id: 'private', name: 'private', kind: 'git', hostId: 'local', path: '/private', hidden: true }]
+  })
+  assert.equal((await fresh()).environments[0]!.olderHidden, 1)
+  const result = await worker!.request('focus.searchQuiet', { query: 'ARCHIVED api' })
+  assert.deepEqual(result.items.map((i) => i.id), ['ws-1'])
+  await worker!.request('focus.open', { id: 'ws-1' })
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'ws-1' }])
+})
+
 test('open asks Orca to show the workspace', async () => {
   const host = await start()
   await fresh()
