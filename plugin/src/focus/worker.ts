@@ -43,16 +43,20 @@ const LOCAL_NAME = thisMachine()
 export const STATUS_BAR_ID = 'focus'
 const STATE_KEY = 'focus.state'
 const PINS_KEY = 'focus.pins'
-const POLL_MS = 15_000
-/** Each paired environment costs one CLI run per read, so they are read less often. */
-const REMOTE_POLL_MS = 60_000
+const SNAPSHOT_KEY = 'focus.snapshot'
+/**
+ * The only timer. This machine is refreshed by Orca's events (agent status, workspace changed, created,
+ * removed), but closing a terminal sends none (checked on Orca 1.4.304: a terminal created and closed in a
+ * workspace produced no event), and a paired server's events never reach a plugin. So once a minute the paired
+ * servers are read through the CLI (one run each) and this machine is refreshed with them.
+ */
+const HEARTBEAT_MS = 60_000
 const DEBOUNCE_MS = 300
 
 type Stored = { seen: SeenMemory; done: string[]; busy?: string[]; finished?: FinishedMemory }
 
 type Settings = {
   seenLingerMinutes: number
-  foldDays: number
   environments: string
   pairedEnvironments: boolean
   notifyOnDone: boolean
@@ -69,7 +73,6 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
   const all = await orca.settings.get()
   return {
     seenLingerMinutes: count(all.seenLingerMinutes, 0),
-    foldDays: count(all.foldDays, 3),
     environments: typeof all.environments === 'string' ? all.environments : '',
     pairedEnvironments: all.pairedEnvironments !== false,
     notifyOnDone: all.notifyOnDone === true,
@@ -188,6 +191,9 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       previousBusy = new Set(stored.busy ?? [])
       finished = stored.finished ?? {}
     }
+    // The snapshot of the last run, so a restarted worker has something to show until its first read.
+    const storedSnapshot = (await orca.storage.get(SNAPSHOT_KEY)) as FocusSnapshot | null
+    if (storedSnapshot && Array.isArray(storedSnapshot.environments)) snapshot ??= storedSnapshot
     const storedPins = await orca.storage.get(PINS_KEY)
     if (Array.isArray(storedPins)) pins = storedPins.filter((p): p is string => typeof p === 'string')
   }
@@ -278,7 +284,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       finished,
       pins,
       focused: focused ?? null,
-      options: { seenLingerMinutes: settings.seenLingerMinutes, foldDays: settings.foldDays, labels: parseEnvLabels(settings.environments), localName: LOCAL_NAME },
+      options: { seenLingerMinutes: settings.seenLingerMinutes, labels: parseEnvLabels(settings.environments), localName: LOCAL_NAME },
       now
     })
 
@@ -307,6 +313,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     const changed = JSON.stringify({ ...next, generatedAt: 0 }) !== JSON.stringify({ ...snapshot, generatedAt: 0 })
     snapshot = next
     if (!changed) return
+    void Promise.resolve(orca.storage.set(SNAPSHOT_KEY, next)).catch(() => undefined)
     orca.panels.post('focus.changed', next)
     await updateJumpButtons(next)
     const bar = statusBarText(next.counts, tooltipText(next, Date.now()))
@@ -391,6 +398,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   }
 
   orca.panels.handle('focus.list', async (input) => {
+    await load()
     if (input?.refresh) await readRemote()
     if (input?.refresh || !snapshot) return refresh()
     return snapshot
@@ -447,15 +455,13 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     orca.events.on('workspace.removed', soon),
     orca.settings.onDidChange(remoteSoon)
   ]
-  const poll = setInterval(soon, POLL_MS)
-  const remotePoll = setInterval(remoteSoon, REMOTE_POLL_MS)
+  const heartbeat = setInterval(remoteSoon, HEARTBEAT_MS)
   soon()
   remoteSoon()
 
   return {
     dispose() {
-      clearInterval(poll)
-      clearInterval(remotePoll)
+      clearInterval(heartbeat)
       if (timer) clearTimeout(timer)
       for (const s of subscriptions) s.dispose()
     }

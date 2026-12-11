@@ -2,6 +2,60 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.7.1
+
+(The owner asked for "0.6.3"; that number is taken, so this is 0.7.1.)
+
+### Changed: only live work is on top; everything else folds at once
+
+- Symptom (owner): "Srv2 qwen mt…가 여전히 보인다." The workspace had no agent and only an empty PowerShell
+  prompt (`orca worktree ps`: active, `live:1 pty:yes`, no agent), so it stayed in the list as
+  "recent activity". Expected rule: "에이전트가 일하는 중·기다림·끝났는데 안 본 것만 위에 보이고, 에이전트가 끝나
+  닫혔거나 셸만 남은 워크스페이스는 바로 접힘으로 내려간다. '최근 활동 몇 분 전'만으로 위에 두지 않는다."
+- Cause: `buildSnapshot()` in `src/focus/model.ts` kept quiet rows newer than `foldDays` (3 days) in a
+  `recent` list under the live rows, so any workspace touched lately stayed on top.
+- Fix: `recent` and the `foldDays` setting are gone. A row is on top only when its status is working,
+  waiting, finished-not-opened (or seen, lingering) or it is starred; every other row is in the
+  `Quiet N` fold (`EnvSection.older`, `labels.older()` in `src/focus/panel.tsx`). Tests: `model.test.ts`
+  (a recent `active` shell and a fresh `inactive` go to the fold), `panel.test.tsx`.
+- Checked on the real workspace: after the install `server-task · Srv2 qwen mtp speculative` is in the fold,
+  not under the live rows (screenshot below).
+
+### Fixed: the refresh button did not show it was reading
+
+- Symptom (owner): "새로고침 버튼을 누르면 읽는 동안 돌아야 하는데 가만히 있다."
+- Fix: `panel.tsx` `refreshing` atom, set in `load()` for the whole read (a paired server read can take
+  seconds); the refresh button is Orca's `Spinner` while it runs and comes back after. Test:
+  `panel.test.tsx` (spinner during a slow read, button back after).
+
+### Changed: no 15-second polling
+
+- Request (owner): manage the state without checking every 15 seconds.
+- Finding: this machine's events are `agent.status.changed`, `workspace.changed`, `workspace.created`,
+  `workspace.removed`. I logged them while creating and closing a terminal in a workspace
+  (`orca terminal create --command 'sleep 6; exit'`): only another workspace's agent event arrived, so
+  closing a terminal sends no event, and `liveTerminalCount` does change. A paired server's events never
+  reach a plugin.
+- Fix (`src/focus/worker.ts`): the 15 s timer (`POLL_MS`) is gone. Orca's events refresh this machine
+  (debounced 300 ms). The only timer is `HEARTBEAT_MS` = 60 s: it reads the paired servers through the
+  CLI and refreshes this machine at the same time (that is what catches a closed terminal). The panel
+  opening, `Refresh`, and a changed setting also read at once. The one snapshot is kept in plugin storage
+  (`focus.snapshot`) after every change and loaded again when the worker restarts, and the panel, the
+  status bar text, its tooltip and its buttons are all built from it.
+
+### Investigated: a file shared between devices
+
+- Possible with Orca's official means: no. Plugin storage (`storage:own`) is private to one host; there is
+  no CLI or API to read another host's plugin storage; a plugin cannot read Orca's internal files and I did
+  not use any. `orca plugin list|logs --environment <id>` works against a paired server but shows only
+  status and log lines. A folder synced by a third-party service would work but is outside Orca.
+- Closest official option, not built: `orca plugin dev request --environment <id> <plugin> <handler>` calls
+  a handler of a development-loaded plugin on the other computer, so each computer could run this plugin as
+  a development plugin with a `snapshot` handler that returns its own event-driven state (and its own
+  `bot.json` pictures), and the other computer would ask for it. It needs the plugin loaded in dev mode
+  on every computer (the home Mac runs 0.3.0 today) and replaces the CLI `worktree ps` read; say if you want it.
+- Not changed: the paired servers are still read with `orca worktree ps --environment`.
+
 ## 0.7.0
 
 ### New: status bar buttons that go straight to a workspace

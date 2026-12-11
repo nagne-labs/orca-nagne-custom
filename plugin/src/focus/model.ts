@@ -97,11 +97,9 @@ export type EnvSection = {
   pinned: FocusItem[]
   /** Rows that need a look, most urgent first. */
   active: FocusItem[]
-  /** Quiet rows newer than the fold age, most recent first; listed under the live rows. */
-  recent: FocusItem[]
-  /** Quiet rows at least the fold age old, most recent first; they sit in a fold. */
+  /** Every quiet row (no agent working, waiting or finished-unseen: a shell left open, a recent `active`), most recent first; they all sit in the fold. */
   older: FocusItem[]
-  /** Older rows past the row cap, only counted. */
+  /** Quiet rows past the row cap, only counted. */
   olderHidden: number
 }
 
@@ -117,8 +115,6 @@ export type FocusSnapshot = {
   bots: BotSection
   /** Environment rows and pinned bots. Folded bots are left out on purpose. */
   counts: Record<LiveStatus, number>
-  /** Quiet rows at least this many days old are folded; the fold's title says it. */
-  foldDays: number
   /** The workspace Orca shows now on this machine, for the highlight; null when none or unknown. */
   focused: string | null
   generatedAt: number
@@ -133,8 +129,6 @@ export type FinishedMemory = Record<string, number>
 export type ViewOptions = {
   /** How long a done row stays after you opened it, in minutes. */
   seenLingerMinutes: number
-  /** Quiet rows at least this many days old fold away; 0 folds every quiet row. */
-  foldDays: number
   labels: readonly EnvLabel[]
   /** What this machine's section is called when no label names it; see `localName`. */
   localName?: string
@@ -142,7 +136,6 @@ export type ViewOptions = {
 
 /** Folded quiet rows listed per environment before the rest is only counted. */
 export const IDLE_ROW_CAP = 30
-const DAY_MS = 86_400_000
 
 /** Orca bots and other workspaces that belong to no project. */
 export function isBotWorkspace(ws: Pick<WorkspaceRow, 'projectId' | 'path'>): boolean {
@@ -396,7 +389,6 @@ export function buildSnapshot(input: {
   const { envs, sources, live, seen, options, now } = input
   const finished = input.finished ?? {}
   const pins = new Set(input.pins)
-  const foldMs = Math.max(0, options.foldDays) * DAY_MS
 
   const sections = new Map<string, EnvSection>()
   for (const env of envs) {
@@ -408,7 +400,6 @@ export function buildSnapshot(input: {
       error: env.error,
       pinned: [],
       active: [],
-      recent: [],
       older: [],
       olderHidden: 0
     })
@@ -434,13 +425,12 @@ export function buildSnapshot(input: {
     }
     if (source.hidden) continue
     const item = toItem(source, status, false, now)
-    ;(now - item.since < foldMs ? section.recent : section.older).push(item)
+    section.older.push(item)
   }
 
   for (const section of sections.values()) {
     section.pinned.sort(byUrgency)
     section.active.sort(byUrgency)
-    section.recent.sort(byUrgency)
     section.older.sort(byUrgency)
     if (section.older.length > IDLE_ROW_CAP) {
       section.olderHidden = section.older.length - IDLE_ROW_CAP
@@ -463,7 +453,6 @@ export function buildSnapshot(input: {
     environments,
     bots,
     counts: countStatuses([...environments.flatMap((s) => [...s.pinned, ...s.active]), ...bots.pinned]),
-    foldDays: Math.max(0, options.foldDays),
     focused: input.focused ?? null,
     generatedAt: now
   }
@@ -477,7 +466,7 @@ export function countStatuses(items: readonly FocusItem[]): Record<LiveStatus, n
 
 /** Every row the snapshot lists, folded ones included. */
 export function allItems(snapshot: FocusSnapshot): FocusItem[] {
-  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active, ...s.recent, ...s.older]), ...snapshot.bots.pinned, ...snapshot.bots.folded]
+  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active, ...s.older]), ...snapshot.bots.pinned, ...snapshot.bots.folded]
 }
 
 /** Rows that count toward the status bar and notifications: environment rows and pinned bots. */

@@ -6,7 +6,7 @@ import { activateFocus, ago } from './worker'
 import type { FocusItem } from './model'
 
 /** Every quiet row of a section, listed or folded. */
-const quietOf = (s?: { recent: FocusItem[]; older: FocusItem[] }) => (s ? [...s.recent, ...s.older] : [])
+const quietOf = (s?: { older: FocusItem[] }) => (s ? [...s.older] : [])
 
 let worker: TestWorker | undefined
 afterEach(async () => {
@@ -458,4 +458,12 @@ test('status bar buttons go straight to the most urgent workspaces, and hide whe
   await focus('ws-1')
   await fresh()
   assert.equal(last('focus-1')?.visible, false)
+})
+
+test('the last snapshot is kept in plugin storage', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  await fresh()
+  const stored = host.data().storage['focus.snapshot'] as { environments: unknown[] } | undefined
+  assert.ok(stored && Array.isArray(stored.environments))
 })

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Personal Orca customizations. First one: a Focus panel with one section per environment (this Mac and paired Orca servers) where live and recent workspaces are listed, work quiet for days folds away, starred workspaces and bots stay on top, and bots show their pictures.",
   "license": "MIT",
   "engines": {
@@ -120,15 +120,6 @@
         "default": "👑 Bob-bot = H1\n감사봇 = N1\n유튜브봇 = L2\n야귀봇 = K2\n비서 = P3\nX봇 = H1",
         "multiline": true,
         "placeholder": "비서 = P3"
-      },
-      {
-        "key": "foldDays",
-        "title": "Fold quiet workspaces after this many days",
-        "description": "Quiet workspaces newer than this are listed under the live ones; older ones sit in a fold. 0 folds every quiet workspace.",
-        "type": "integer",
-        "default": 3,
-        "minimum": 0,
-        "maximum": 365
       },
       {
         "key": "seenLingerMinutes",

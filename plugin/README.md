@@ -21,8 +21,9 @@ is listed; everything quiet folds away.
   끝났는데 아직 열어보지 않음(초록 `Done`)인 워크스페이스.
 - **완료 표시**: 작업 중이던 에이전트가 멈추면 그 행이 초록 `Done`으로 바뀌고, 그 워크스페이스를
   열 때까지 남습니다. 패널에서 행을 누르거나 Orca에서 그 워크스페이스로 가면 지워집니다.
-- **비활성**: 3일이 안 된 조용한 워크스페이스는 작업 중인 행 아래에 흐리게 보이고, 3일 이상 된
-  것은 `Quiet 3d+ N` 접힘에 들어갑니다(기간은 설정에서 바꿈). 숨긴 프로젝트는 넣지 않습니다.
+- **비활성**: 위에는 에이전트가 일하는 중·기다림·끝났는데 아직 안 본 워크스페이스만 보입니다. 에이전트가
+  없거나 끝나 닫혔거나 빈 셸 터미널만 남은 워크스페이스는 '최근 활동'이 몇 분 전이어도 바로 `비활성 N`
+  접힘으로 내려갑니다(기간 설정은 없어졌습니다). 숨긴 프로젝트는 넣지 않습니다.
 - **지금 연 워크스페이스**: Orca에서 지금 보고 있는 워크스페이스의 행은 바탕색으로 강조됩니다.
 - **별(고정)**: 모든 행 오른쪽에 별이 있고, 켜면 노란 ⭐로 바뀝니다. 별을 켠 워크스페이스는 조용해도 그 환경 맨 위에
   항상 보이고, 별을 켠 봇은 봇 접힘 밖에 보입니다. 자주 여는 프로젝트에 켜 두면 됩니다.
@@ -47,9 +48,10 @@ is listed; everything quiet folds away.
 - **Finished work stays green until you open it.** When an agent that was working stops, its row
   turns `Done`. It clears when you press the row, when you go to that workspace in Orca, or when
   the agent starts again. `Keep a finished row after opening it` lets it linger as `Seen`.
-- **Old quiet rows fold.** Quiet workspaces newer than 3 days are listed, dimmed, under the live
-  ones; older ones sit in a `Quiet 3d+ N` fold (the age is a setting). Quiet workspaces of projects
-  hidden in Orca's sidebar are left out.
+- **Only live work is listed.** On top: an agent working, waiting for you, or finished and not
+  opened yet (and starred rows). Every other workspace, however recent its last activity (no agent,
+  an agent that ended, only an empty shell terminal left open), is in the `Quiet N` fold at once. There is no
+  age setting any more. Quiet workspaces of projects hidden in Orca's sidebar are left out.
 - **The workspace Orca shows now is highlighted** in the list.
 - **Stars keep rows on top.** Every row has an outline star; a kept row shows a yellow ⭐. A starred workspace is always listed at the top
   of its section, quiet or not; a starred bot is listed outside the bot fold. Starred rows count
@@ -73,7 +75,6 @@ is listed; everything quiet folds away.
 | Include paired Orca servers | on | Reads each paired server once a minute. Off: only this machine. |
 | Bot mascots | six default lines | One per line: `bot name = code` (a letter and a digit such as `H1`; `assets/mascots`). For bots of paired servers, whose `bot.json` cannot be read; no line: initial. |
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
-| Fold quiet workspaces after this many days | 3 | Newer quiet workspaces are listed; older ones fold. 0 folds every quiet workspace. |
 | Keep a finished row after opening it (minutes) | 0 | How long a done row lingers (as `Seen`) after you open it. |
 | Desktop notification when an agent finishes | off | Also show an Orca desktop notification when a row turns done. |
 
@@ -103,8 +104,9 @@ Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
 - **Paired servers are read through the Orca CLI.** The plugin API's `workspace.list` returns
   only this Orca's own workspaces (checked on Orca 1.4.304), so the worker runs
   `orca worktree ps --environment <id> --json` once a minute per paired server
-  (`src/focus/remote.ts`). This machine updates on Orca's events; a paired server can be a minute
-  behind, and work that starts and stops between two reads is missed. The CLI is found inside the
+  (`src/focus/remote.ts`). This machine updates on Orca's events and the paired servers are read once a
+  minute (the only timer; closing a terminal sends no event, so that read also refreshes this machine); a
+  paired server can be a minute behind, and work that starts and stops between two reads is missed. The CLI is found inside the
   Orca app on macOS and next to `Orca.exe` on Windows (`resources\bin\orca.exe`; Node cannot
   start the `orca.cmd` wrapper without a shell). Elsewhere `orca` must be on the worker's `PATH`, or
   set `Orca CLI path`. Verified on Windows 11 with Orca 1.4.x; Linux is not verified.

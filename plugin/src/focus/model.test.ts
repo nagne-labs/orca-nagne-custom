@@ -189,7 +189,7 @@ describe('sections', () => {
     return { env: LOCAL_ENV, ws: row, agents: [], bot: false, ...rest }
   }
 
-  function build(sources: Source[], extra: { envs?: EnvMeta[]; pins?: string[]; foldDays?: number; labels?: string; seen?: Record<string, number> } = {}) {
+  function build(sources: Source[], extra: { envs?: EnvMeta[]; pins?: string[]; labels?: string; seen?: Record<string, number> } = {}) {
     const live = new Map<string, LiveStatus | null>(sources.map((s) => [s.ws.id, liveStatus(s.ws, s.agents)]))
     return buildSnapshot({
       envs: extra.envs ?? [local],
@@ -197,24 +197,23 @@ describe('sections', () => {
       live,
       seen: extra.seen ?? {},
       pins: extra.pins ?? [],
-      options: { seenLingerMinutes: 0, foldDays: extra.foldDays ?? 3, labels: parseEnvLabels(extra.labels ?? ''), localName: 'This PC (BOB)' },
+      options: { seenLingerMinutes: 0, labels: parseEnvLabels(extra.labels ?? ''), localName: 'This PC (BOB)' },
       now: NOW
     })
   }
   const ids = (items: { id: string }[]) => items.map((i) => i.id)
 
-  test('live rows are listed, quiet rows under 3 days are listed after them, and 3 days or older fold', () => {
-    const [section] = build([src('run', 'working'), src('nap', 'inactive', { daysAgo: 2 }), src('shell', 'active', { daysAgo: 3 }), src('old', 'inactive', { daysAgo: 8 })]).environments
+  test('only live rows are listed; every quiet one, a shell left open and a recent active included, goes straight to the fold', () => {
+    const recentShell = src('qwen', 'active', { daysAgo: 0 })
+    const [section] = build([src('run', 'working'), src('nap', 'inactive', { daysAgo: 0 }), recentShell, src('old', 'inactive', { daysAgo: 8 })]).environments
     assert.deepEqual(ids(section!.active), ['run'])
-    assert.deepEqual(ids(section!.recent), ['nap'])
-    assert.deepEqual(ids(section!.older), ['shell', 'old'])
+    assert.deepEqual(ids(section!.older).sort(), ['nap', 'old', 'qwen'])
     assert.equal(section!.olderHidden, 0)
   })
 
-  test('a fold age of 0 days folds every quiet row, up to the row cap', () => {
+  test('the fold lists quiet rows up to the row cap and counts the rest', () => {
     const many = Array.from({ length: IDLE_ROW_CAP + 4 }, (_, i) => src(`q${i}`, 'inactive', { daysAgo: i }))
-    const [section] = build(many, { foldDays: 0 }).environments
-    assert.deepEqual(section!.recent, [])
+    const [section] = build(many).environments
     assert.equal(section!.older.length, IDLE_ROW_CAP)
     assert.equal(section!.older[0]!.id, 'q0')
     assert.equal(section!.olderHidden, 4)
@@ -225,7 +224,7 @@ describe('sections', () => {
     const [section] = snap.environments
     assert.deepEqual(section!.pinned.map((i) => [i.id, i.status, i.pinned]), [['busyfav', 'input', true], ['fav', 'idle', true]])
     assert.deepEqual(ids(section!.active), ['run'])
-    assert.deepEqual([section!.recent, section!.older], [[], []])
+    assert.deepEqual(section!.older, [])
     assert.equal(snap.counts.input, 1)
   })
 
@@ -242,13 +241,13 @@ describe('sections', () => {
   test('a row you opened lingers as seen instead of folding', () => {
     const [section] = build([src('a', 'inactive')], { seen: { a: NOW } }).environments
     assert.deepEqual(section!.active.map((i) => [i.id, i.status]), [['a', 'seen']])
-    assert.deepEqual(section!.recent, [])
+    assert.deepEqual(section!.older, [])
   })
 
   test('a hidden project drops its quiet rows but still shows live ones', () => {
     const [section] = build([src('quiet', 'inactive', { hidden: true }), src('busy', 'working', { hidden: true })]).environments
     assert.deepEqual(ids(section!.active), ['busy'])
-    assert.deepEqual([section!.recent, section!.older], [[], []])
+    assert.deepEqual(section!.older, [])
   })
 
   test('each environment gets its own section, in the order the names are written', () => {
@@ -257,7 +256,7 @@ describe('sections', () => {
       labels: 'orca-Work = 🏢 회사\nlocal = 🏠 집'
     })
     assert.deepEqual(
-      snap.environments.map((s) => [s.name, s.here, ids(s.active), ids(s.recent)]),
+      snap.environments.map((s) => [s.name, s.here, ids(s.active), ids(s.older)]),
       [
         ['🏢 회사', false, ['office'], []],
         ['🏠 집', true, ['home'], []],
@@ -275,7 +274,7 @@ describe('sections', () => {
     const snap = build([src('home', 'working')], { envs: [local, { ...work, error: 'timed out' }] })
     const section = snap.environments[1]!
     assert.equal(section.error, 'timed out')
-    assert.deepEqual([section.active, section.recent, section.older], [[], [], []])
+    assert.deepEqual([section.active, section.older], [[], []])
   })
 
   test('bots stay out of the environments: pinned ones are listed, the rest fold', () => {
@@ -324,7 +323,7 @@ test('a snapshot survives JSON unchanged: no undefined values for Orca to refuse
     live: new Map(),
     seen: {},
     pins: [],
-    options: { seenLingerMinutes: 0, foldDays: 3, labels: [], localName: 'This PC' },
+    options: { seenLingerMinutes: 0, labels: [], localName: 'This PC' },
     now: 1
   } as never)
   assert.deepEqual(JSON.parse(JSON.stringify(snap)), snap)

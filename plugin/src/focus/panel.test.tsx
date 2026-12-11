@@ -58,9 +58,9 @@ test('lists each environment; a busy one is open, quiet and unreachable ones are
 test('quiet rows 3 days or older sit in a closed fold that remembers being opened', async () => {
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
   assert.equal(panel.find({ text: 'web · Old idle branch' }), null)
-  assert.ok(panel.find({ text: /▸ Quiet 3d\+ 3/ }))
-  await panel.press({ role: 'button', text: /Quiet 3d\+ 3/ })
-  assert.ok(panel.find({ text: /▾ Quiet 3d\+ 3/ }))
+  assert.ok(panel.find({ text: /▸ Quiet 3/ }))
+  await panel.press({ role: 'button', text: /Quiet 3/ })
+  assert.ok(panel.find({ text: /▾ Quiet 3/ }))
   assert.ok(panel.find({ text: 'web · Old idle branch' }))
   assert.ok(panel.find({ text: '2 more not listed' }))
   assert.deepEqual(panel.persisted.plugin['focus.view'], { env: {}, older: { local: true }, bots: null })
@@ -139,7 +139,7 @@ test('an unreachable environment says why when opened', async () => {
 })
 
 test('says so when there is nothing at all, and updates when the worker posts', async () => {
-  const empty: FocusSnapshot = { environments: [], bots: { pinned: [], folded: [] }, counts: { working: 0, input: 0, done: 0, seen: 0 }, foldDays: 3, focused: null, generatedAt: 1 }
+  const empty: FocusSnapshot = { environments: [], bots: { pinned: [], folded: [] }, counts: { working: 0, input: 0, done: 0, seen: 0 }, focused: null, generatedAt: 1 }
   panel = await mount(panelModule, { host: hostWith(empty), locale: 'en' })
   assert.ok(panel.find({ type: 'EmptyState' }))
   await panel.post('focus.changed', threeEnvironments)
@@ -240,7 +240,7 @@ test('the star is the small size, and sits at the top of its row beside the age'
 
 test('the fold header is the smallest muted text, not a full-size title', async () => {
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
-  const header = panel.find({ text: /▸ Quiet 3d\+ 3/ })
+  const header = panel.find({ text: /▸ Quiet 3/ })
   assert.ok(header)
   assert.equal(header.props.size, 'xs')
   assert.equal(header.props.muted, true)
@@ -271,4 +271,27 @@ test('a workspace with two jobs shows both, and how many', async () => {
   assert.ok(panel.find({ text: /Fix the login bug/ }))
   assert.ok(panel.find({ text: /Write the tests/ }))
   assert.ok(panel.find({ text: /×2/ }))
+})
+
+test('the refresh button turns into a spinner while the read is under way, then comes back', async () => {
+  let calls = 0
+  const host = mockHost({
+    requests: {
+      'focus.list': async () => {
+        calls += 1
+        if (calls > 1) await sleep(400)
+        return threeEnvironments
+      }
+    }
+  })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
+  const pressing = panel.press({ type: 'IconButton', label: 'Refresh' })
+  await sleep(100)
+  assert.ok(panel.find({ type: 'Spinner', label: 'Loading…' }))
+  await pressing
+  await sleep(500)
+  await panel.post('focus.noop', null)
+  assert.equal(panel.find({ type: 'Spinner', label: 'Loading…' }), null)
+  assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
 })

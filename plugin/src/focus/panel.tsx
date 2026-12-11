@@ -30,6 +30,8 @@ import '../protocol'
 
 const snapshot = atom<FocusSnapshot | null>(null)
 const failure = atom<string | null>(null)
+/** A read is under way (the paired servers can take seconds): the refresh button turns. */
+const refreshing = atom(false)
 
 /** The workspace Orca shows now, for the row highlight. */
 const focused = atom<string | null>(null)
@@ -46,7 +48,7 @@ const LABELS = {
     done: 'Done',
     seen: 'Seen',
     idle: 'Quiet',
-    older: (days: number, n: number) => (days > 0 ? `Quiet ${days}d+ ${n}` : `Quiet ${n}`),
+    older: (n: number) => `Quiet ${n}`,
     capped: (n: number) => `${n} more not listed`,
     nothing: 'Nothing needs you here',
     unreachable: 'Not connected',
@@ -73,7 +75,7 @@ const LABELS = {
     done: '완료',
     seen: '확인함',
     idle: '비활성',
-    older: (days: number, n: number) => (days > 0 ? `비활성 ${days}일+ ${n}` : `비활성 ${n}`),
+    older: (n: number) => `비활성 ${n}`,
     capped: (n: number) => `${n}개는 목록에서 뺐어요`,
     nothing: '지금 볼 작업이 없어요',
     unreachable: '연결 안 됨',
@@ -117,6 +119,7 @@ export const RETRY_MS = 1500
 const RETRIES = 5
 
 async function load(refresh: boolean, retries = RETRIES): Promise<void> {
+  set(refreshing, true)
   try {
     const next = await plugin.request('focus.list', { refresh })
     set(snapshot, next)
@@ -125,6 +128,8 @@ async function load(refresh: boolean, retries = RETRIES): Promise<void> {
   } catch (error) {
     fail(error)
     if (retries > 0 && !stopped) setTimeout(() => void load(refresh, retries - 1), RETRY_MS)
+  } finally {
+    set(refreshing, false)
   }
 }
 
@@ -326,7 +331,7 @@ function Rows({ items }: { items: readonly FocusItem[] }) {
   )
 }
 
-function Environment({ section, foldDays }: { section: EnvSection; foldDays: number }) {
+function Environment({ section }: { section: EnvSection }) {
   const labels = t()
   const state = read(view)
   const live = tally([...section.pinned, ...section.active])
@@ -348,8 +353,7 @@ function Environment({ section, foldDays }: { section: EnvSection; foldDays: num
         ) : null}
         {section.pinned.length > 0 ? <Rows items={section.pinned} /> : null}
         {section.active.length > 0 ? <Rows items={section.active} /> : null}
-        {section.recent.length > 0 ? <Rows items={section.recent} /> : null}
-        {section.pinned.length + section.active.length + section.recent.length === 0 && !section.error ? (
+        {section.pinned.length + section.active.length === 0 && !section.error ? (
           <Text muted size="xs">
             {labels.nothing}
           </Text>
@@ -358,10 +362,10 @@ function Environment({ section, foldDays }: { section: EnvSection; foldDays: num
           <Stack gap="xs">
             {/* Orca's Collapsible title has one fixed size, so the fold header is a pressable line of
                 its smallest muted text; the rows open and close under it. */}
-            <List label={labels.older(foldDays, older)}>
+            <List label={labels.older(older)}>
               <ListItem onPress={() => update(view, (v) => ({ ...v, older: { ...v.older, [section.id]: !olderOpen } }))}>
                 <Text muted size="xs">
-                  {olderOpen ? '▾' : '▸'} {labels.older(foldDays, older)}
+                  {olderOpen ? '▾' : '▸'} {labels.older(older)}
                 </Text>
               </ListItem>
             </List>
@@ -452,7 +456,11 @@ export default function Panel() {
         {data && data.counts.done > 0 ? <Badge tone="success">{`${labels.done} ${data.counts.done}`}</Badge> : null}
         {data && data.counts.working > 0 ? <Badge tone="accent">{`${labels.working} ${data.counts.working}`}</Badge> : null}
       </Row>
-      <IconButton icon="refresh" label={labels.refresh} variant="ghost" size="sm" onPress={() => load(true)} />
+      {read(refreshing) ? (
+        <Spinner label={labels.loading} />
+      ) : (
+        <IconButton icon="refresh" label={labels.refresh} variant="ghost" size="sm" onPress={() => load(true)} />
+      )}
     </Row>
   )
   const problem = error ? (
@@ -471,7 +479,7 @@ export default function Panel() {
   const rows =
     data.bots.pinned.length +
     data.bots.folded.length +
-    data.environments.reduce((n, s) => n + s.pinned.length + s.active.length + s.recent.length + s.older.length + s.olderHidden + (s.error ? 1 : 0), 0)
+    data.environments.reduce((n, s) => n + s.pinned.length + s.active.length + s.older.length + s.olderHidden + (s.error ? 1 : 0), 0)
   if (rows === 0) {
     return (
       <Stack gap="sm">
@@ -487,7 +495,7 @@ export default function Panel() {
       {problem}
       <Bots bots={data.bots} />
       {data.environments.map((section) => (
-        <Environment key={section.id} section={section} foldDays={data.foldDays} />
+        <Environment key={section.id} section={section} />
       ))}
     </Stack>
   )
