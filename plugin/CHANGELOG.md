@@ -41,6 +41,24 @@ Focus panel plugin (`local.nagne-custom`). Newest first.
   (`Row align="start"`) so the star sits on the first line, next to the age. Test: stars are `xs`.
   Before and after screenshots: `focus-spin/v050d.png` and `focus-spin/v060.png`.
 
+### Changed: the fold header is small text
+
+- Symptom (owner): the folded-group header `비활성 3일+ N` is too big; it should be about half.
+- Orca's `Collapsible` title has one fixed size, so `Environment()` in `src/focus/panel.tsx` now draws the
+  header as a pressable `ListItem` holding `Text size="xs" muted` (`▸`/`▾` shows open or closed), and the rows
+  open and close under it; the open state is the same `older` view state as before. `xs` is the smallest
+  text size panels have, so about half of the old size cannot be exact; it is the nearest official one.
+  Test: the header is `xs` and muted; the fold test presses it.
+
+### Changed: the status bar tooltip lists the workspaces
+
+- Orca's status bar items take only `text`, `icon`, `tone`, `tooltip`, `visible` (`statusBar.update`) and a
+  `command` when pressed; there is no hover popover, menu or sub-items, so a clickable list under the button is
+  not possible. The nearest official thing: `tooltipLines()` / `statusBarText()` in `src/focus/worker.ts` put one
+  line per working, waiting or finished workspace (up to 10, then `+N`) into the tooltip, as
+  `작업 · title (environment)`, and pressing the button shows the panel, where the rows are clickable and open
+  the workspace (paired-server rows over the CLI). Test: `worker.test.ts` tooltip lines.
+
 ### Known limits
 
 - Bot pictures of paired servers: not fixed. A picture is named in the bot's own `bot.json` on its

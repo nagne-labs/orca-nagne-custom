@@ -348,3 +348,14 @@ test('the status bar button runs focus.show, which shows the panel through the C
   assert.equal(await worker!.command('focus.show'), 'Focus')
   assert.deepEqual(shown, ['C:\\Orca\\resources\\bin\\orca.exe'])
 })
+
+test('the status bar tooltip lists the workspaces that work, wait or finished, with their environment', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  await fresh()
+  const bar = host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }
+  const lines = bar.tooltip.split('\n')
+  assert.match(lines[0]!, /^Focus: 1 working/)
+  assert.ok(lines.some((l) => /^작업 · .+ \(This .+\)$/.test(l)))
+  assert.equal(lines.at(-1), 'Press to show the panel.')
+})

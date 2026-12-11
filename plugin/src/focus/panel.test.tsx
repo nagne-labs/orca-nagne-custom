@@ -58,9 +58,9 @@ test('lists each environment; a busy one is open, quiet and unreachable ones are
 test('quiet rows 3 days or older sit in a closed fold that remembers being opened', async () => {
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
   assert.equal(panel.find({ text: 'web · Old idle branch' }), null)
-  assert.equal(isOpen('Quiet 3d+ 3'), false)
-  await panel.toggle(fold('Quiet 3d+ 3'))
-  assert.equal(isOpen('Quiet 3d+ 3'), true)
+  assert.ok(panel.find({ text: /▸ Quiet 3d\+ 3/ }))
+  await panel.press({ role: 'button', text: /Quiet 3d\+ 3/ })
+  assert.ok(panel.find({ text: /▾ Quiet 3d\+ 3/ }))
   assert.ok(panel.find({ text: 'web · Old idle branch' }))
   assert.ok(panel.find({ text: '2 more not listed' }))
   assert.deepEqual(panel.persisted.plugin['focus.view'], { env: {}, older: { local: true }, bots: null })
@@ -69,7 +69,7 @@ test('quiet rows 3 days or older sit in a closed fold that remembers being opene
 test('a fold state saved by the previous version still draws', async () => {
   const persisted = { plugin: { 'focus.view': { env: { local: true }, idle: { local: true }, bots: true } } }
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en', persisted })
-  assert.equal(isOpen('Quiet 3d+ 3'), false)
+  assert.equal(panel.find({ text: 'web · Old idle branch' }), null)
   assert.deepEqual(panel.errors, [])
 })
 
@@ -236,4 +236,12 @@ test('the star is the small size, and sits at the top of its row beside the age'
   const stars = panel.findAll({ type: 'IconButton', label: 'Keep on top' })
   assert.ok(stars.length > 0)
   assert.ok(stars.every((s) => s.props.size === 'xs'))
+})
+
+test('the fold header is the smallest muted text, not a full-size title', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  const header = panel.find({ text: /▸ Quiet 3d\+ 3/ })
+  assert.ok(header)
+  assert.equal(header.props.size, 'xs')
+  assert.equal(header.props.muted, true)
 })

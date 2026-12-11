@@ -19,6 +19,7 @@ import {
   type AgentRow,
   type EnvMeta,
   type FinishedMemory,
+  type FocusItem,
   type FocusSnapshot,
   type LiveStatus,
   type SeenMemory,
@@ -94,7 +95,19 @@ async function hiddenProjects(orca: OrcaWorkerApi): Promise<Set<string>> {
   }
 }
 
-export function statusBarText(counts: Record<LiveStatus, number>): {
+const TOOLTIP_ROWS = 10
+const MARK: Partial<Record<FocusItem['status'], string>> = { input: '기다림', done: '완료', working: '작업' }
+
+/** One tooltip line per workspace that works, waits or finished: `작업 · title (environment)`. */
+export function tooltipLines(snapshot: FocusSnapshot): string[] {
+  const names = new Map(snapshot.environments.map((s) => [s.id, s.name]))
+  return watchedItems(snapshot)
+    .filter((i) => MARK[i.status])
+    .sort((a, b) => ['input', 'done', 'working'].indexOf(a.status) - ['input', 'done', 'working'].indexOf(b.status))
+    .map((i) => `${MARK[i.status]} · ${i.title}${i.bot ? '' : ` (${names.get(i.env) ?? i.env})`}`)
+}
+
+export function statusBarText(counts: Record<LiveStatus, number>, listed: readonly string[] = []): {
   text: string
   tone: 'neutral' | 'accent' | 'success' | 'warning'
   tooltip: string
@@ -104,7 +117,9 @@ export function statusBarText(counts: Record<LiveStatus, number>): {
   if (counts.input) parts.push(`기다림 ${counts.input}`)
   if (counts.done) parts.push(`완료 ${counts.done}`)
   const tone = counts.input ? 'warning' : counts.done ? 'success' : counts.working ? 'accent' : 'neutral'
-  const tooltip = `Focus: ${counts.working} working, ${counts.input} waiting for you, ${counts.done} finished (not opened). Press to show the panel.`
+  const head = `Focus: ${counts.working} working, ${counts.input} waiting for you, ${counts.done} finished (not opened)`
+  const more = listed.length > TOOLTIP_ROWS ? [`+${listed.length - TOOLTIP_ROWS}`] : []
+  const tooltip = [head, ...listed.slice(0, TOOLTIP_ROWS), ...more, 'Press to show the panel.'].join('\n')
   return { text: parts.length ? `Focus ● ${parts.join(' · ')}` : 'Focus', tone, tooltip }
 }
 
@@ -251,7 +266,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     snapshot = next
     if (!changed) return
     orca.panels.post('focus.changed', next)
-    const bar = statusBarText(next.counts)
+    const bar = statusBarText(next.counts, tooltipLines(next))
     const shown = JSON.stringify(bar)
     if (shown === lastBar) return
     lastBar = shown

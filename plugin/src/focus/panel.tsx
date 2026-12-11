@@ -302,6 +302,7 @@ function Environment({ section, foldDays }: { section: EnvSection; foldDays: num
   const live = tally([...section.pinned, ...section.active])
   const description = section.error ? labels.unreachable : live || undefined
   const older = section.older.length + section.olderHidden
+  const olderOpen = state.older?.[section.id] ?? false
   const heading = (
     <Collapsible
       title={section.name}
@@ -324,20 +325,27 @@ function Environment({ section, foldDays }: { section: EnvSection; foldDays: num
           </Text>
         ) : null}
         {older > 0 ? (
-          <Collapsible
-            title={labels.older(foldDays, older)}
-            open={state.older?.[section.id] ?? false}
-            onChange={(open) => update(view, (v) => ({ ...v, older: { ...v.older, [section.id]: open } }))}
-          >
-            <Stack gap="xs">
-              <Rows items={section.older} />
-              {section.olderHidden > 0 ? (
+          <Stack gap="xs">
+            {/* Orca's Collapsible title has one fixed size, so the fold header is a pressable line of
+                its smallest muted text; the rows open and close under it. */}
+            <List label={labels.older(foldDays, older)}>
+              <ListItem onPress={() => update(view, (v) => ({ ...v, older: { ...v.older, [section.id]: !olderOpen } }))}>
                 <Text muted size="xs">
-                  {labels.capped(section.olderHidden)}
+                  {olderOpen ? '▾' : '▸'} {labels.older(foldDays, older)}
                 </Text>
-              ) : null}
-            </Stack>
-          </Collapsible>
+              </ListItem>
+            </List>
+            {olderOpen ? (
+              <Stack gap="xs">
+                <Rows items={section.older} />
+                {section.olderHidden > 0 ? (
+                  <Text muted size="xs">
+                    {labels.capped(section.olderHidden)}
+                  </Text>
+                ) : null}
+              </Stack>
+            ) : null}
+          </Stack>
         ) : null}
       </Stack>
     </Collapsible>
