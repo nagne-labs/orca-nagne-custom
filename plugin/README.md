@@ -115,9 +115,11 @@ Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
   sidebar, so Back from the bot goes one place further back than the screen you came from (read
   from Orca 1.4.304's code). The CLI cannot open folder workspaces either, so the plugin cannot
   work around it; it needs a fix in Orca.
-- **Opening a row on a paired server**: a worktree runs `orca worktree activate --environment <id>`; a
-  folder workspace (a bot's home) goes to `workspace.open` with its `folder:<id>`, which opens it in this
-  window as the sidebar does (the CLI cannot activate folders).
+- **A worktree row of a paired server does not open.** Pressing it changes no window; the panel shows
+  a short note for a few seconds. Orca 1.4.304's `workspace.open` refuses those ids ("no workspace has
+  this id"), and the CLI's `worktree activate --environment` would change the other machine's window
+  instead (stablyai/orca#51917). A folder workspace (a bot's home) of a paired server does open in this
+  window, through `workspace.open` with its `folder:<id>`.
 - **A `Done` mark on a paired server** clears when you press its row or its agent starts again.
   Orca reports the focused workspace only for this machine.
 - **A stop is noticed only while Orca runs.** The mark is set when the worker sees a busy

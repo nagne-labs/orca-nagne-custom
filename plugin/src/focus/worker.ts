@@ -352,14 +352,18 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
    * A row of this machine, and a folder workspace of a paired server (a bot's home), go to `workspace.open`:
    * the paired one by its own `folder:<id>`, which `workspace.list` does not list but the window opens
    * (checked on Orca 1.4.304, host API 1.10: a home-Mac bot opened in the company window). A worktree of a
-   * paired server goes through the CLI (`worktree activate --environment`), which cannot activate folders.
+   * paired server cannot be opened in this window yet (`workspace.open` answers "no workspace has this id"),
+   * so it opens nothing and the panel says so; no other machine's window is touched. Pressing it still
+   * counts as having seen it, so a finished row there does not stay marked for good.
    */
   async function openRow(env: string, id: string): Promise<boolean> {
     finished = acknowledge(finished, id)
     const selector = env === LOCAL_ENV ? id : selectorOf(env, id)
-    if (env === LOCAL_ENV || selector.startsWith('folder:')) await orca.host.call('workspace.open', { workspaceId: selector })
-    else if (deps.remote) await deps.remote.open(env, selector, (await readSettings(orca)).orcaCli)
-    else return false
+    if (env !== LOCAL_ENV && !selector.startsWith('folder:')) {
+      soon()
+      return false
+    }
+    await orca.host.call('workspace.open', { workspaceId: selector })
     soon()
     return true
   }

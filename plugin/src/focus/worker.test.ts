@@ -1,7 +1,7 @@
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { psResult } from './fixtures'
-import { remoteId, sourcesFromPs, type RemoteRead, type RemoteSource } from './remote'
+import { createCliRemote, remoteId, sourcesFromPs, type RemoteRead, type RemoteSource } from './remote'
 import { activateFocus, ago } from './worker'
 import type { FocusItem } from './model'
 
@@ -66,18 +66,14 @@ const fresh = () => worker!.request('focus.list', { refresh: true })
 const focus = (workspaceId: string) => worker!.emit('workspace.changed', { context: { workspaceId, branch: 'b', displayName: workspaceId, terminals: [] } })
 
 function fakeRemote(read: (cli?: string) => Promise<RemoteRead>) {
-  const opened: [string, string][] = []
   const shown: (string | undefined)[] = []
   const remote: RemoteSource = {
     read,
-    open: async (envId, selector) => {
-      opened.push([envId, selector])
-    },
     showPanel: async (cli) => {
       shown.push(cli)
     }
   }
-  return { remote, opened, shown }
+  return { remote, shown }
 }
 const workEnv = { id: 'e-work', name: 'orca-Work', error: null }
 
@@ -231,8 +227,8 @@ test('bots fold away until pinned; a pin is kept and counts toward the status ba
   assert.deepEqual(host.data().storage['focus.pins'], [])
 })
 
-test('paired environments get their own named sections, and a row opens over there', async () => {
-  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+test('paired environments get their own named sections', async () => {
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
   const host = await start({ remote, settings: { environments: 'local = 🏠 집\norca-Work = 🏢 회사' } })
   const snap = await fresh()
   assert.deepEqual(snap.environments.map((s) => [s.name, s.here]), [['🏠 집', true], ['🏢 회사', false]])
@@ -242,10 +238,23 @@ test('paired environments get their own named sections, and a row opens over the
   assert.deepEqual(snap.bots.folded.map((b) => b.title), ['👑 Lead bot'])
   assert.equal(snap.counts.working, 2)
 
-  const id = remoteId('e-work', 'identity:wt2:local:5e21')
-  assert.equal(work.active[0]!.id, id)
-  assert.deepEqual(await worker!.request('focus.open', { id }), { opened: true })
-  assert.deepEqual(opened, [['e-work', 'identity:wt2:local:5e21']])
+  assert.equal(work.active[0]!.id, remoteId('e-work', 'identity:wt2:local:5e21'))
+  assert.equal(host.callsOf('workspace.open').length, 0)
+})
+
+test("pressing a paired server's worktree opens nothing: no CLI activate, no workspace.open, and the answer says so", async () => {
+  const cli: string[][] = []
+  const remote = createCliRemote('orca', async (_bin, args) => {
+    cli.push(args)
+    if (args[0] === 'environment') return { environments: [{ id: 'e-work', name: 'orca-Work' }] }
+    if (args[0] === 'worktree' && args[1] === 'ps') return psResult
+    return {}
+  })
+  const host = await start({ remote })
+  const work = (await fresh()).environments[1]!.active[0]!
+  assert.equal(work.id, remoteId('e-work', 'identity:wt2:local:5e21'))
+  assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: false })
+  assert.deepEqual(cli.filter((args) => args.includes('activate')), [])
   assert.equal(host.callsOf('workspace.open').length, 0)
 })
 
@@ -468,24 +477,22 @@ test('the last snapshot is kept in plugin storage', async () => {
   assert.ok(stored && Array.isArray(stored.environments))
 })
 
-test('a folder workspace of a paired server (a bot home) opens with workspace.open and its own folder id, not the CLI', async () => {
-  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+test('a folder workspace of a paired server (a bot home) opens with workspace.open and its own folder id', async () => {
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
   const host = await start({ remote })
   const snap = await fresh()
   const folder = snap.bots.folded[0]!
   assert.ok(folder.id.startsWith('e-work folder:'))
   assert.deepEqual(await worker!.request('focus.open', { id: folder.id }), { opened: true })
   assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: folder.id.slice('e-work '.length) }])
-  assert.deepEqual(opened, [])
-  // An ordinary worktree of the same server still goes through the CLI.
+  // An ordinary worktree of the same server opens nothing.
   const work = snap.environments[1]!.active[0]!
-  assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: true })
-  assert.deepEqual(opened, [['e-work', work.id.slice('e-work '.length)]])
+  assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: false })
   assert.equal(host.callsOf('workspace.open').length, 1)
 })
 
 test('a bot of a paired server gets a status bar button, which opens its folder', async () => {
-  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
   const host = await start({ remote })
   await focus('elsewhere')
   const bot = (await fresh()).bots.folded[0]!
@@ -496,5 +503,4 @@ test('a bot of a paired server gets a status bar button, which opens its folder'
   assert.notEqual(n, -1)
   await worker!.command(`focus.go${n + 1}`)
   assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: bot.id.slice('e-work '.length) })
-  assert.deepEqual(opened, [])
 })
