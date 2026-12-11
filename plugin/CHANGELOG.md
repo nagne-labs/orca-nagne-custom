@@ -2,6 +2,31 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.5.0
+
+### New: rename a section from the panel
+
+- A pencil button (`edit` icon) beside each section title opens a text field (Orca's `Input`).
+  Enter or the check button saves, the close button cancels, an empty name goes back to the
+  default (`This PC (computer name)` and so on, or Orca's name for a paired server). Emoji work.
+- It writes the plugin's own `Environment names` setting with `settings.set` (`src/focus/panel.tsx`
+  `saveName()`), the same text the Settings screen edits, so either place can change it. The new
+  `setEnvLabel()` in `src/focus/model.ts` replaces only that environment's line (keyed by `local`,
+  the environment id, or Orca's name for it; case ignored), keeps every other line, comment and
+  the order, and removes the line for an empty name. `EnvSection.orcaName` carries Orca's name.
+- After saving the panel asks the worker for a fresh list, so the new name shows at once.
+- Tests: `model.test.ts` (`setEnvLabel`: add, replace in place, empty removes, other names and
+  comments kept, Orca-name key replaced by id key, round trip through `parseEnvLabels`) and
+  `panel.test.tsx` (rename writes the setting, other names kept, empty removes, cancel writes
+  nothing).
+
+### Known limits
+
+- Esc does not cancel: Orca's `Input` has no key handler, so use the close button.
+- Orca's `Collapsible` title cannot hold a button, so the pencil sits beside the section header.
+- Editing a name in Settings while the field is open does not update the field until it is opened
+  again.
+
 ## 0.4.2
 
 ### Symptom
@@ -29,7 +54,7 @@ This Mac으로 보이지? 회사로 보여야 하는데."
 
 ### Known limits
 
-- The company names still have to be entered once in Settings → Plugins → Environment names:
+- (Fixed in 0.5.0: names can be set from the panel.) The company names had to be entered once in Settings → Plugins → Environment names:
   `local = 🏢 회사`, `080203ca-7e8a-4397-9c0b-237d2a86540f = 🏠 집`,
   `98b8a238-363e-4662-adca-e3162a84d398 = 💻 MBP`.
 

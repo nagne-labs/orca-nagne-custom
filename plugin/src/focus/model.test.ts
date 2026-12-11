@@ -11,6 +11,7 @@ import {
   LOCAL_ENV,
   localName,
   parseEnvLabels,
+  setEnvLabel,
   summaryOf,
   titleOf,
   withFinished,
@@ -293,5 +294,24 @@ describe('sections', () => {
     const snap = build([src('main', 'working', { project: 'pixel-game' }), src('비서', 'working', { bot: true })])
     assert.equal(snap.environments[0]!.active[0]!.title, 'pixel-game · main')
     assert.equal(snap.bots.folded[0]!.title, '비서')
+  })
+})
+
+describe('writing an environment name', () => {
+  test('adds a line, replaces it in place, and removes it when empty', () => {
+    assert.equal(setEnvLabel('', ['local'], '🏢 회사'), 'local = 🏢 회사')
+    assert.equal(setEnvLabel('# c\nlocal = a\ne-1 = b', ['local'], 'x'), '# c\nlocal = x\ne-1 = b')
+    assert.equal(setEnvLabel('local = a\ne-1 = b', ['local'], '  '), 'e-1 = b')
+    assert.equal(setEnvLabel('local = a', ['e-1'], 'b'), 'local = a\ne-1 = b')
+  })
+
+  test('a line keyed by the Orca name is replaced by one keyed by the id, whatever the case', () => {
+    assert.equal(setEnvLabel('local = a\norca-Work = old', ['e-1', 'ORCA-work'], 'new'), 'local = a\ne-1 = new')
+    assert.equal(setEnvLabel('E-1 = old\nOrca-Work = older', ['e-1', 'orca-work'], 'new'), 'e-1 = new')
+  })
+
+  test('what it writes reads back through parseEnvLabels', () => {
+    const text = setEnvLabel(setEnvLabel('', ['local'], '🏢 회사'), ['e-1'], '🏠 집')
+    assert.deepEqual(parseEnvLabels(text), [{ key: 'local', label: '🏢 회사' }, { key: 'e-1', label: '🏠 집' }])
   })
 })

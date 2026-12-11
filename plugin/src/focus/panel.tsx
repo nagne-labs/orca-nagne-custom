@@ -14,16 +14,18 @@ import {
   ListItem,
   plugin,
   read,
+  Input,
   RelativeTime,
   Row,
   set,
+  settings,
   Spinner,
   Stack,
   Text,
   update,
   type PanelContext
 } from 'orca'
-import type { BotSection, EnvSection, FocusItem, FocusSnapshot, FocusStatus } from './model'
+import { setEnvLabel, type BotSection, type EnvSection, type FocusItem, type FocusSnapshot, type FocusStatus } from './model'
 import '../protocol'
 
 const snapshot = atom<FocusSnapshot | null>(null)
@@ -50,6 +52,11 @@ const LABELS = {
     unreachable: 'Not connected',
     bots: (n: number) => `Bots ${n}`,
     otherBots: (n: number) => `Other bots ${n}`,
+    rename: (name: string) => `Rename ${name}`,
+    nameLabel: 'Name of this section',
+    namePlaceholder: 'Empty for the default name',
+    save: 'Save name',
+    cancel: 'Cancel',
     pin: 'Keep on top',
     unpin: 'Stop keeping on top',
     pinHint: 'Star a bot to keep it listed outside this fold.',
@@ -72,6 +79,11 @@ const LABELS = {
     unreachable: '연결 안 됨',
     bots: (n: number) => `봇 ${n}`,
     otherBots: (n: number) => `나머지 봇 ${n}`,
+    rename: (name: string) => `${name} 이름 바꾸기`,
+    nameLabel: '구역 이름',
+    namePlaceholder: '비우면 기본 이름',
+    save: '이름 저장',
+    cancel: '취소',
     pin: '위에 고정',
     unpin: '고정 풀기',
     pinHint: '별을 누르면 그 봇은 접힘 밖에 항상 보여요.',
@@ -120,6 +132,29 @@ let stopped = false
 
 function open(item: FocusItem): void {
   void plugin.request('focus.open', { id: item.id }).then(() => set(failure, null), fail)
+}
+
+/** Which section's name is being edited (its environment id), and the text typed so far. */
+const editing = atom<string | null>(null)
+const draft = atom('')
+
+function startRename(section: EnvSection): void {
+  set(draft, section.name)
+  set(editing, section.id)
+}
+
+/** Writes the name into the `Environment names` setting, the same text the Settings screen edits. */
+async function saveName(section: EnvSection): Promise<void> {
+  const keys = section.orcaName ? [section.id, section.orcaName] : [section.id]
+  try {
+    const current = await settings.get('environments')
+    const next = setEnvLabel(typeof current === 'string' ? current : '', keys, read(draft))
+    await settings.set('environments', next)
+    set(editing, null)
+    await load(true, 0)
+  } catch (error) {
+    fail(error)
+  }
 }
 
 function pin(item: FocusItem, pinned: boolean): void {
@@ -265,7 +300,7 @@ function Environment({ section, foldDays }: { section: EnvSection; foldDays: num
   const live = tally([...section.pinned, ...section.active])
   const description = section.error ? labels.unreachable : live || undefined
   const older = section.older.length + section.olderHidden
-  return (
+  const heading = (
     <Collapsible
       title={section.name}
       description={description}
@@ -304,6 +339,35 @@ function Environment({ section, foldDays }: { section: EnvSection; foldDays: num
         ) : null}
       </Stack>
     </Collapsible>
+  )
+  const renaming = read(editing) === section.id
+  return (
+    <Stack gap="none">
+      {renaming ? (
+        <Row gap="xs" align="center">
+          <Box grow shrink minWidth={0}>
+            <Input
+              label={labels.nameLabel}
+              labelHidden
+              value={read(draft)}
+              placeholder={labels.namePlaceholder}
+              maxLength={40}
+              onChange={(value) => set(draft, value)}
+              onSubmit={() => void saveName(section)}
+            />
+          </Box>
+          <IconButton icon="check" label={labels.save} tooltip={labels.save} variant="ghost" size="sm" onPress={() => void saveName(section)} />
+          <IconButton icon="close" label={labels.cancel} tooltip={labels.cancel} variant="ghost" size="sm" onPress={() => set(editing, null)} />
+        </Row>
+      ) : (
+        <Row gap="xs" align="center">
+          <Box grow shrink minWidth={0}>
+            {heading}
+          </Box>
+          <IconButton icon="edit" label={labels.rename(section.name)} tooltip={labels.rename(section.name)} variant="ghost" size="sm" onPress={() => startRename(section)} />
+        </Row>
+      )}
+    </Stack>
   )
 }
 

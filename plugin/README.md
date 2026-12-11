@@ -31,8 +31,9 @@ is listed; everything quiet folds away.
 - **행 이름**: `프로젝트 · 워크스페이스`로 적어 `main`이 여러 개여도 구분됩니다.
 - **알림**: 하단 상태 표시줄의 `Focus` 아이콘 색으로 알립니다. 입력 필요는 주황, 완료 미확인은
   초록, 작업 중은 강조색입니다. 데스크톱 알림은 설정에서 켤 수 있습니다(기본 꺼짐).
-- **환경 이름**: 설정 → Environment names에 `local = 🏠 집`, `orca-Work = 🏢 회사`처럼 한 줄씩
-  적습니다. `local`은 이 컴퓨터이고, 적은 순서대로 나옵니다.
+- **환경 이름**: 구역 머리 옆 연필 버튼을 눌러 바로 고칩니다(Enter 저장, 비우면 기본 이름). 같은 값이
+  설정 → Environment names에 `local = 🏠 집`, `orca-Work = 🏢 회사`처럼 한 줄씩 저장되므로 설정 화면에서
+  고쳐도 됩니다. `local`은 이 컴퓨터이고, 적은 순서대로 나옵니다.
 - **한계**: 페어링한 서버는 플러그인 API에 나오지 않아 Orca CLI로 1분마다 읽습니다. 그래서 이
   Mac보다 최대 1분 늦고, 그쪽 완료 표시는 패널에서 행을 눌러야 지워집니다.
 
@@ -67,7 +68,7 @@ is listed; everything quiet folds away.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Environment names | empty | One per line, `environment = name`, in the order to list them. `local` is this machine; a paired server goes by its id or name (`orca environment list`). |
+| Environment names | empty | One per line, `environment = name`, in the order to list them. `local` is this machine; a paired server goes by its id or name (`orca environment list`). The pencil button beside a section's title edits the same text. |
 | Include paired Orca servers | on | Reads each paired server once a minute. Off: only this machine. |
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
 | Fold quiet workspaces after this many days | 3 | Newer quiet workspaces are listed; older ones fold. 0 folds every quiet workspace. |

@@ -184,3 +184,41 @@ test('the spinner is not turned by a timer: a worker update leaves the same rows
   assert.equal(panel.findAll({ type: 'Spinner' }).length, before)
   assert.equal(panel.findAll({ type: 'Text', text: /^[◐◓◑◒]$/ }).length, 0)
 })
+
+function renaming(settings: Record<string, string> = {}) {
+  return mockHost({ requests: { 'focus.list': () => threeEnvironments }, settings })
+}
+const pencil = (name: string) => ({ type: 'IconButton', label: `Rename ${name}` })
+const stored = () => panel!.host.data().settings.environments
+
+test('renaming a section writes its line into the Environment names setting', async () => {
+  panel = await mount(panelModule, { host: renaming(), locale: 'en' })
+  await panel.press(pencil('🏠 집'))
+  await panel.type({ type: 'Input' }, '🏢 회사', { replace: true, submit: true })
+  assert.equal(stored(), 'local = 🏢 회사')
+  assert.equal(panel.find({ type: 'Input' }), null)
+})
+
+test('a rename keeps the other names, comments and the order', async () => {
+  const text = '# my names\nlocal = 🏠 집\ne-work = 🏢 회사'
+  panel = await mount(panelModule, { host: renaming({ environments: text }), locale: 'en' })
+  await panel.press(pencil('🏢 회사'))
+  await panel.type({ type: 'Input' }, '💻 MBP', { replace: true, submit: true })
+  assert.equal(stored(), '# my names\nlocal = 🏠 집\ne-work = 💻 MBP')
+})
+
+test('an empty name removes the line, so the default name comes back', async () => {
+  panel = await mount(panelModule, { host: renaming({ environments: 'local = 🏠 집\ne-work = 🏢 회사' }), locale: 'en' })
+  await panel.press(pencil('🏠 집'))
+  await panel.type({ type: 'Input' }, '', { replace: true, submit: true })
+  assert.equal(stored(), 'e-work = 🏢 회사')
+})
+
+test('cancelling writes nothing', async () => {
+  panel = await mount(panelModule, { host: renaming({ environments: 'local = 🏠 집' }), locale: 'en' })
+  await panel.press(pencil('🏠 집'))
+  await panel.type({ type: 'Input' }, 'x')
+  await panel.press({ type: 'IconButton', label: 'Cancel' })
+  assert.equal(stored(), 'local = 🏠 집')
+  assert.equal(panel.find({ type: 'Input' }), null)
+})

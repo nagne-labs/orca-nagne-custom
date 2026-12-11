@@ -82,6 +82,8 @@ export type FocusItem = {
 export type EnvSection = {
   id: string
   name: string
+  /** Orca's own name of a paired environment; an `Environment names` line may use it instead of the id. */
+  orcaName?: string
   /** This Orca's own machine. */
   here: boolean
   error: string | null
@@ -250,6 +252,31 @@ export function parseEnvLabels(text: string): EnvLabel[] {
   return labels
 }
 
+/**
+ * Writes one environment's name into the `Environment names` text: every line keyed by one of
+ * `keys` (its id, or Orca's name for it) is replaced by a single `key = label` line in the place of
+ * the first one, other lines and comments stay, and an empty label just removes them.
+ */
+export function setEnvLabel(text: string, keys: readonly string[], label: string): string {
+  const wanted = new Set(keys.map((k) => k.toLowerCase()))
+  const lines = text === '' ? [] : text.split(/\r?\n/)
+  const out: string[] = []
+  let at = -1
+  for (const raw of lines) {
+    const line = raw.trim()
+    const eq = line.indexOf('=')
+    const key = !line.startsWith('#') && eq > 0 ? line.slice(0, eq).trim().toLowerCase() : null
+    if (key !== null && wanted.has(key)) {
+      if (at === -1) at = out.length
+      continue
+    }
+    out.push(raw)
+  }
+  const name = label.trim()
+  if (name) out.splice(at === -1 ? out.length : at, 0, `${keys[0]} = ${name}`)
+  return out.join('\n')
+}
+
 function labelIndex(env: Pick<EnvMeta, 'id' | 'name'>, labels: readonly EnvLabel[]): number {
   return labels.findIndex((l) => l.key === env.id.toLowerCase() || l.key === env.name.toLowerCase())
 }
@@ -334,6 +361,7 @@ export function buildSnapshot(input: {
     sections.set(env.id, {
       id: env.id,
       name: envName(env, options.labels, options.localName),
+      orcaName: env.id === LOCAL_ENV ? undefined : env.name,
       here: env.id === LOCAL_ENV,
       error: env.error,
       pinned: [],
