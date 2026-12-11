@@ -116,10 +116,10 @@ test('a row tells its status by color only: no status word, a colored dot and ti
   assert.equal(tone('api · Fix login redirect'), undefined)
 })
 
-test('a working row spins; rows in other states do not', async () => {
+test('a working row shows Orca\'s own Spinner; rows in other states do not', async () => {
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
   // Home is open: one working row (Fix login redirect) and one that needs you; the starred bot works too.
-  assert.equal(panel.findAll({ type: 'Text', text: /^[◐◓◑◒]$/ }).length, 2)
+  assert.equal(panel.findAll({ type: 'Spinner' }).length, 2)
 })
 
 test('the row of the workspace Orca shows now is highlighted', async () => {
@@ -144,4 +144,43 @@ test('says so when there is nothing at all, and updates when the worker posts', 
   assert.ok(panel.find({ type: 'EmptyState' }))
   await panel.post('focus.changed', threeEnvironments)
   assert.ok(panel.find({ text: 'api · Fix login redirect' }))
+})
+
+/** The worker restarting under an open panel (a restart, an update, an idle recycle) fails its request. */
+function restartingWorker(failures: number) {
+  let calls = 0
+  return mockHost({
+    requests: {
+      'focus.list': () => {
+        calls += 1
+        if (calls <= failures) throw new Error('[plugin:local.nagne-custom] worker disconnected before responding')
+        return threeEnvironments
+      }
+    }
+  })
+}
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('a read that fails while the worker restarts is asked again, and the error goes away', async () => {
+  panel = await mount(panelModule, { host: restartingWorker(1), locale: 'en' })
+  assert.ok(panel.find({ text: /worker disconnected before responding/ }))
+  await sleep(panelModule.RETRY_MS + 300)
+  await panel.post('focus.noop', null)
+  assert.equal(panel!.find({ text: /worker disconnected before responding/ }), null)
+  assert.ok(panel.find({ text: 'api · Fix login redirect' }))
+})
+
+test('the error also goes away when the restarted worker posts its list', async () => {
+  panel = await mount(panelModule, { host: restartingWorker(99), locale: 'en' })
+  assert.ok(panel.find({ text: /worker disconnected before responding/ }))
+  await panel.post('focus.changed', threeEnvironments)
+  assert.equal(panel!.find({ text: /worker disconnected before responding/ }), null)
+})
+
+test('the spinner is not turned by a timer: a worker update leaves the same rows spinning', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  const before = panel.findAll({ type: 'Spinner' }).length
+  await panel.post('focus.changed', { ...threeEnvironments, generatedAt: threeEnvironments.generatedAt + 1 })
+  assert.equal(panel.findAll({ type: 'Spinner' }).length, before)
+  assert.equal(panel.findAll({ type: 'Text', text: /^[◐◓◑◒]$/ }).length, 0)
 })

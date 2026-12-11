@@ -1,0 +1,91 @@
+# Changelog
+
+Focus panel plugin (`local.nagne-custom`). Newest first.
+
+## 0.4.1
+
+### Symptom
+
+The panel showed a red box, `[plugin:local.nagne-custom] worker disconnected before responding`,
+and kept showing it although the list underneath was current. Seen on the company Windows PC after
+the plugin was reinstalled or restarted while the panel was open. The plugin log had no line for
+it (the last line was the 0.3.0 `focus: paired environments not read: Command failed: orca
+environment list --json` of 00:42Z), so the worker itself had not failed.
+
+A second report: the turning mark of a working workspace moved in jerks.
+
+### Cause (reproduced)
+
+- Restarting the worker (`orca plugin restart local.nagne-custom`, a reinstall, an update, an idle
+  recycle) while the panel is open fails the panel's pending `focus.list` request with that
+  message. Reproduced on this PC: restart, then `orca plugin shot ... --panel focus`.
+- `src/focus/panel.tsx` `load()` stored the error and never asked again, and the worker's later
+  `focus.changed` update replaced the list but did not clear the error. So the box stayed for good.
+- The jerky mark: `panel.tsx` drew a working row as one of four text glyphs (`◐◓◑◒`) advanced by a
+  150 ms `setInterval` through an atom, so the panel re-rendered about 7 times a second and the
+  mark stepped a quarter turn each time.
+
+### Fix
+
+- `src/focus/panel.tsx`: `load()` asks again every `RETRY_MS` (1.5 s), up to 5 times, after a
+  failed read, and stops when the panel closes. The `focus.changed` handler clears the error.
+- `src/focus/panel.tsx`: a working row shows Orca's own `Spinner` component, which Orca animates
+  continuously, instead of the timer-driven glyphs. The timer, the `frame` atom and the glyph list
+  are gone. Rows are keyed by workspace id, and the worker posts `focus.changed` only when the list
+  changed, so a refresh does not restart the mark.
+- `src/focus/worker.ts`: the `workspace.changed` handler and the paired read in `remoteSoon()` log
+  and carry on instead of leaving a rejected promise.
+- Tests: `panel.test.tsx` (retry after a failed first read; error cleared by `focus.changed`;
+  Spinner rows, no glyph timer).
+
+### Known limits
+
+- Orca's `Spinner` has one fixed size, a little larger than the old glyph, and its label is hidden
+  (it is read as "Working" by screen readers).
+- A panel left open while the worker is down for longer than about 8 s keeps the error until the
+  worker is back, then clears it on its next update.
+
+## 0.4.0
+
+### Symptom
+
+On Windows paired servers (home Mac, laptop) never showed. The log had one line per minute:
+`focus: paired environments not read: Command failed: orca environment list --json`.
+
+### Cause and fix
+
+- `src/focus/remote.ts` `resolveCli()` found the Orca CLI only on macOS and otherwise ran `orca`
+  by name; the worker's `PATH` did not lead to it. On Windows `resolveCli()` now returns
+  `resources\bin\orca.exe` next to `Orca.exe` (Node cannot start the `orca.cmd` wrapper without a
+  shell). macOS is unchanged.
+- New setting **Orca CLI path** (`orcaCli`, `orca-plugin.json`, `src/focus/worker.ts`
+  `readSettings`). Default: empty, meaning the automatic lookup above (`orca` on `PATH` elsewhere).
+  A full path overrides it; on Windows use `orca.exe`, not `orca.cmd`. Check it: the panel shows
+  one section per paired server and `orca plugin logs local.nagne-custom` has no
+  `paired environments not read` line.
+- `brief()` in `remote.ts` adds the error code to that log line.
+
+### Known limits
+
+- Linux is not verified.
+- Whether the `Environment names` setting saves on Windows was checked only by unit tests.
+
+### Line endings
+
+The 0.4.0 pull request first showed +1144/-1091 because five files were rewritten with CRLF on
+Windows (`core.autocrlf=true`, and `plugin/.gitattributes` is `* -text`, so git did not
+normalize them). They were converted back to LF, `core.autocrlf=false` was set in the repository,
+and a root `.gitattributes` with `* text=auto eol=lf` was added. Write files with LF on Windows
+(for example Python `open(..., newline='')`), because `plugin/.gitattributes` keeps the content
+hash stable by disabling conversion.
+
+## 0.3.0
+
+- Focus panel: one section per environment (this machine and paired Orca servers) with live
+  workspaces, recent quiet ones, and a fold for those quiet longer than `foldDays`; starred
+  workspaces and bots on top, bots with their pictures; a status bar item and optional desktop
+  notification when an agent finishes.
+- Paired servers are read once a minute through the Orca CLI (`src/focus/remote.ts`); the CLI path
+  was found automatically on macOS only.
+- Settings: `Environment names`, `Include paired Orca servers`, fold days, seen linger minutes,
+  notification on done.

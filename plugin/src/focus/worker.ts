@@ -272,7 +272,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   }
 
   function remoteSoon(): void {
-    void readRemote().then(soon)
+    void readRemote().then(soon, (error) => orca.log(`focus: paired read failed: ${String(error)}`))
   }
 
   orca.panels.handle('focus.list', async (input) => {
@@ -312,7 +312,11 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   const subscriptions = [
     orca.events.on('agent.status.changed', soon),
     orca.events.on('workspace.changed', async ({ context }) => {
-      await onFocus(context?.workspaceId ?? null)
+      try {
+        await onFocus(context?.workspaceId ?? null)
+      } catch (error) {
+        orca.log(`focus: workspace change not handled: ${String(error)}`)
+      }
       soon()
     }),
     orca.events.on('workspace.created', soon),

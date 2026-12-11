@@ -17,6 +17,7 @@ import {
   RelativeTime,
   Row,
   set,
+  Spinner,
   Stack,
   Text,
   update,
@@ -27,10 +28,6 @@ import '../protocol'
 
 const snapshot = atom<FocusSnapshot | null>(null)
 const failure = atom<string | null>(null)
-/** Which arc a working row shows; advanced only while some row is working. */
-const frame = atom(0)
-const SPIN = ['◐', '◓', '◑', '◒']
-const SPIN_MS = 150
 
 /** The workspace Orca shows now, for the row highlight. */
 const focused = atom<string | null>(null)
@@ -103,7 +100,11 @@ function fail(error: unknown): void {
   set(failure, error instanceof Error ? error.message : String(error))
 }
 
-async function load(refresh: boolean): Promise<void> {
+/** After a failed first read (the worker restarting under an open panel) the panel asks again. */
+export const RETRY_MS = 1500
+const RETRIES = 5
+
+async function load(refresh: boolean, retries = RETRIES): Promise<void> {
   try {
     const next = await plugin.request('focus.list', { refresh })
     set(snapshot, next)
@@ -111,8 +112,11 @@ async function load(refresh: boolean): Promise<void> {
     set(failure, null)
   } catch (error) {
     fail(error)
+    if (retries > 0 && !stopped) setTimeout(() => void load(refresh, retries - 1), RETRY_MS)
   }
 }
+
+let stopped = false
 
 function open(item: FocusItem): void {
   void plugin.request('focus.open', { id: item.id }).then(() => set(failure, null), fail)
@@ -123,16 +127,13 @@ function pin(item: FocusItem, pinned: boolean): void {
 }
 
 export function setup(ctx: PanelContext): void {
-  const timer = setInterval(() => {
-    const data = read(snapshot)
-    const busy = data?.counts.working || data?.bots.folded.some((b) => b.status === 'working')
-    if (busy) update(frame, (n) => (n + 1) % SPIN.length)
-  }, SPIN_MS)
-  ctx.subscriptions.push({ dispose: () => clearInterval(timer) })
+  stopped = false
+  ctx.subscriptions.push({ dispose: () => (stopped = true) })
   ctx.subscriptions.push(
     plugin.on('focus.changed', (next) => {
       set(snapshot, next)
       set(focused, next.focused)
+      set(failure, null)
     })
   )
   void load(false)
@@ -163,12 +164,11 @@ function Line({ item }: { item: FocusItem }) {
     ) : null
   const title = (
     <Row gap="xs" align="center">
-      {/* A working row spins like Orca's working mark. Orca's Spinner has one fixed size, so this
-          is a small half-filled circle turned by a timer; other rows keep a colored dot. */}
+      {/* A working row shows Orca's own Spinner, which the host animates continuously: a state
+          update or a new list redraws the row without restarting or stepping the turn. Other rows
+          keep a colored dot. */}
       {item.status === 'working' ? (
-        <Text tone="accent" size="xs" weight="semibold">
-          {SPIN[read(frame) % SPIN.length]}
-        </Text>
+        <Spinner label={labels.working} labelHidden />
       ) : (
         <Text tone={TONE[item.status]} muted={quiet} weight="semibold">
           {quiet ? '○' : '●'}

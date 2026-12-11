@@ -84,6 +84,8 @@ orca-Laptop = 💻 맥북
 
 ### Known limits
 
+Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
+
 - **Paired servers are read through the Orca CLI.** The plugin API's `workspace.list` returns
   only this Orca's own workspaces (checked on Orca 1.4.304), so the worker runs
   `orca worktree ps --environment <id> --json` once a minute per paired server
