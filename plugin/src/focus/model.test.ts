@@ -11,6 +11,7 @@ import {
   LOCAL_ENV,
   localName,
   parseEnvLabels,
+  repeatsName,
   setEnvLabel,
   summaryOf,
   titleOf,
@@ -327,4 +328,15 @@ test('a snapshot survives JSON unchanged: no undefined values for Orca to refuse
     now: 1
   } as never)
   assert.deepEqual(JSON.parse(JSON.stringify(snap)), snap)
+})
+
+describe('a line under a row that repeats its name', () => {
+  test('is the same name apart from emoji, case and punctuation', () => {
+    assert.equal(repeatsName('Bob-bot', '👑 Bob-bot'), true)
+    assert.equal(repeatsName('👑 Bob-bot', 'bob bot'), true)
+    assert.equal(repeatsName('비서 메일 정리', '비서'), true)
+    assert.equal(repeatsName('Fix the login bug', 'api · Fix login', 'api'), false)
+    assert.equal(repeatsName(null, 'x'), false)
+    assert.equal(repeatsName('👑', '👑 Bob-bot'), false)
+  })
 })

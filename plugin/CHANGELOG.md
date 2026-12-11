@@ -2,6 +2,58 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.6.0
+
+### New: status bar button and `Focus: show the panel` command
+
+- Symptom/reason: the owner wanted to see the state at the bottom of Orca and get back to Focus
+  from anywhere. The old status bar item showed bare symbols (`2…`) and pressing it did nothing.
+- `src/focus/worker.ts` `statusBarText()`: `Focus ● 작업 N · 기다림 M · 완료 K` (only the non-zero
+  parts; `Focus` alone when all are 0), totals over every environment (this PC and paired servers).
+  `publish()` redraws it only when the text or tone changes (`lastBar`), not on every refresh.
+- `orca-plugin.json`: new command `focus.show` (`Focus: show the panel`, in the command palette)
+  and the status bar item's `command` is `focus.show`, so pressing it runs it.
+- `src/focus/worker.ts` registers `focus.show` (`orca.commands.register`); `src/focus/remote.ts`
+  `showPanel()` runs `orca plugin open local.nagne-custom --panel focus` through the same Orca CLI
+  (and `Orca CLI path` setting) as the paired reads. That command shows the panel in the right
+  sidebar and does nothing if it is already open, so unlike `sidebar.right.toggle` it never closes
+  it. `createCliRemote(cli, run)` takes the runner so tests can check the call.
+- Shortcut: the command is registered with no key. See the plugin README for the line to add.
+- Tests: status bar text and redraw-only-on-change, `focus.show` passes the CLI path, `showPanel`
+  builds `plugin open <key> --panel focus`.
+- Approval: the new command needs a new approval fingerprint; the granted access is unchanged.
+
+### Fixed: a bot's name shown twice
+
+- Symptom (owner): "봇 줄에서 이름 아래에 같은 이름을 다시 보여 주지 않는다."
+- Cause: a bot's agent chat is usually named after the bot, so `Line()` in `src/focus/panel.tsx`
+  printed that chat title as a second line under the bot's name.
+- Fix: `repeatsName()` in `src/focus/model.ts` (letters and digits only, emoji and case ignored);
+  `Line()` drops the second line for a bot when it repeats the row's name or title. Other rows keep
+  their summary. Tests: `model.test.ts`, `panel.test.tsx`.
+
+### Changed: smaller star beside the age
+
+- Symptom (owner): the star is too big and sits mid-row; it should be about 70% of the size and on
+  the time's line.
+- `src/focus/panel.tsx` `StarRow()`: the star `IconButton` is `size="xs"` (Orca's smallest size;
+  panels have no pixel size) and the kept-row `⭐` is `Text size="xs"`; the row is top-aligned
+  (`Row align="start"`) so the star sits on the first line, next to the age. Test: stars are `xs`.
+  Before and after screenshots: `focus-spin/v050d.png` and `focus-spin/v060.png`.
+
+### Known limits
+
+- Bot pictures of paired servers: not fixed. A picture is named in the bot's own `bot.json` on its
+  own computer, and neither `orca worktree ps` nor `orca bot list` returns it for another
+  environment, so this PC cannot know which mascot a home-Mac bot has. Only bots on the computer
+  the Orca runs on can show one, and `scripts/mascots.mjs` (copies Orca's mascots with macOS
+  `sips`, from `/Applications`) works on macOS only. The Orca used on this PC keeps its mascots as
+  `.webp` outfits, not the SVG list the script reads, so it needs a rework either way.
+- Esc still does not cancel a rename (0.5.0): Orca's `Input` has no key handler; use the close
+  button.
+- `focus.show` uses the plugin key `local.nagne-custom` (a folder install); a catalog install gets
+  another key and would need `PANEL_PLUGIN` in `src/focus/remote.ts` changed.
+
 ## 0.5.0
 
 ### New: rename a section from the panel

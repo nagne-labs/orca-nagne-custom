@@ -67,13 +67,17 @@ const focus = (workspaceId: string) => worker!.emit('workspace.changed', { conte
 
 function fakeRemote(read: (cli?: string) => Promise<RemoteRead>) {
   const opened: [string, string][] = []
+  const shown: (string | undefined)[] = []
   const remote: RemoteSource = {
     read,
     open: async (envId, selector) => {
       opened.push([envId, selector])
+    },
+    showPanel: async (cli) => {
+      shown.push(cli)
     }
   }
-  return { remote, opened }
+  return { remote, opened, shown }
 }
 const workEnv = { id: 'e-work', name: 'orca-Work', error: null }
 
@@ -317,4 +321,30 @@ test('without an Orca CLI path setting the paired read gets an empty one', async
   await start({ remote })
   await fresh()
   assert.equal(seen.at(-1), '')
+})
+
+test('the status bar shows the totals as words and is redrawn only when they change', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  await fresh()
+  const bars = () => host.callsOf('statusBar.update') as unknown as { text: string; tone: string }[]
+  assert.equal(bars().at(-1)?.text, 'Focus ● 작업 1')
+  const drawn = bars().length
+  await fresh()
+  await fresh()
+  assert.equal(bars().length, drawn)
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('done', true)))
+  await fresh()
+  assert.equal(bars().at(-1)?.text, 'Focus ● 완료 1')
+  host.respond('workspace.list', list(row('inactive', false)))
+  await fresh()
+  assert.equal(bars().at(-1)?.text, 'Focus ● 완료 1')
+})
+
+test('the status bar button runs focus.show, which shows the panel through the CLI with the CLI path setting', async () => {
+  const { remote, shown } = fakeRemote(async () => ({ envs: [], sources: [] }))
+  await start({ remote, settings: { orcaCli: 'C:\\Orca\\resources\\bin\\orca.exe' } })
+  assert.equal(await worker!.command('focus.show'), 'Focus')
+  assert.deepEqual(shown, ['C:\\Orca\\resources\\bin\\orca.exe'])
 })

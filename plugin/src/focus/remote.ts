@@ -12,7 +12,12 @@ export interface RemoteSource {
   read(cli?: string): Promise<RemoteRead>
   /** Asks Orca to show a workspace of a paired environment. */
   open(envId: string, selector: string, cli?: string): Promise<void>
+  /** Shows this plugin's Focus panel in Orca's right sidebar; opening it twice leaves it open. */
+  showPanel(cli?: string): Promise<void>
 }
+
+/** The key Orca gives a plugin installed from a folder: publisher `local` + the manifest name. */
+export const PANEL_PLUGIN = 'local.nagne-custom'
 
 /** Row ids must be unique across environments, and say how to select the row there. */
 export function remoteId(envId: string, selector: string): string {
@@ -127,22 +132,24 @@ function brief(error: unknown): string {
   return line.length > 160 ? `${line.slice(0, 157)}...` : line
 }
 
-export function createCliRemote(defaultCli: string = resolveCli()): RemoteSource {
-  function run(cli: string, args: string[]): Promise<unknown> {
-    return new Promise((resolve, reject) => {
-      execFile(cli, [...args, '--json'], { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout) => {
-        let receipt: { ok?: boolean; result?: unknown; error?: { message?: string } } | null = null
-        try {
-          receipt = JSON.parse(stdout)
-        } catch {
-          receipt = null
-        }
-        if (receipt?.ok) return resolve(receipt.result)
-        reject(new Error(receipt?.error?.message || (error ? brief(error) : 'the Orca CLI printed no result')))
-      })
-    })
-  }
+export type CliRun = (cli: string, args: string[]) => Promise<unknown>
 
+/** Runs the Orca CLI with `--json` and no shell, asynchronously, with a timeout. */
+const runCli: CliRun = (cli, args) =>
+  new Promise((resolve, reject) => {
+    execFile(cli, [...args, '--json'], { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout) => {
+      let receipt: { ok?: boolean; result?: unknown; error?: { message?: string } } | null = null
+      try {
+        receipt = JSON.parse(stdout)
+      } catch {
+        receipt = null
+      }
+      if (receipt?.ok) return resolve(receipt.result)
+      reject(new Error(receipt?.error?.message || (error ? brief(error) : 'the Orca CLI printed no result')))
+    })
+  })
+
+export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun = runCli): RemoteSource {
   return {
     async read(override) {
       const cli = override?.trim() || defaultCli
@@ -161,6 +168,9 @@ export function createCliRemote(defaultCli: string = resolveCli()): RemoteSource
         })
       )
       return { envs, sources }
+    },
+    async showPanel(override) {
+      await run(override?.trim() || defaultCli, ['plugin', 'open', PANEL_PLUGIN, '--panel', 'focus'])
     },
     async open(envId, selector, override) {
       await run(override?.trim() || defaultCli, ['worktree', 'activate', '--environment', envId, '--worktree', selector])

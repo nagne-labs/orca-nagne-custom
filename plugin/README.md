@@ -83,6 +83,17 @@ orca-Work = 🏢 회사
 orca-Laptop = 💻 맥북
 ```
 
+### Status bar and shortcut
+
+The status bar item shows `Focus ● 작업 N · 기다림 M · 완료 K` over all environments and brings the
+panel back when pressed. The same action is the command `Focus: show the panel` (`focus.show`),
+with no key assigned. To give it one, add a line like this to `keybindings.json` (the key is left
+for you to choose; the `plugin:<key>/<command>` name is read from Orca's code, not documented):
+
+```json
+"plugin:local.nagne-custom/focus.show": ["<your key chord>"]
+```
+
 ### Known limits
 
 Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).

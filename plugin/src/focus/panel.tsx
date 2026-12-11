@@ -25,7 +25,7 @@ import {
   update,
   type PanelContext
 } from 'orca'
-import { setEnvLabel, type BotSection, type EnvSection, type FocusItem, type FocusSnapshot, type FocusStatus } from './model'
+import { repeatsName, setEnvLabel, type BotSection, type EnvSection, type FocusItem, type FocusSnapshot, type FocusStatus } from './model'
 import '../protocol'
 
 const snapshot = atom<FocusSnapshot | null>(null)
@@ -188,7 +188,9 @@ function tally(items: readonly FocusItem[]): string {
 function Line({ item }: { item: FocusItem }) {
   const labels = t()
   const quiet = item.status === 'idle'
-  const detail = item.summary ?? item.agent
+  // A bot's agent often names its own chat after the bot; say it once, in the title.
+  const said = item.summary ?? item.agent
+  const detail = item.bot && repeatsName(said, item.name, item.title) ? null : said
   const age =
     item.since > 0 ? (
       <Box shrink={false}>
@@ -259,7 +261,7 @@ function Line({ item }: { item: FocusItem }) {
 function StarRow({ item }: { item: FocusItem }) {
   const labels = t()
   return (
-    <Row gap="xs" align="center">
+    <Row gap="xs" align="start">
       <Box grow shrink minWidth={0}>
         <List label={item.title}>
           <ListItem current={item.id === read(focused)} onPress={() => open(item)}>
@@ -273,12 +275,12 @@ function StarRow({ item }: { item: FocusItem }) {
         <Box width={32} shrink={false}>
           <List label={labels.unpin}>
             <ListItem onPress={() => pin(item, false)}>
-              <Text>⭐</Text>
+              <Text size="xs">⭐</Text>
             </ListItem>
           </List>
         </Box>
       ) : (
-        <IconButton icon="star" label={labels.pin} tooltip={labels.pin} variant="ghost" size="sm" onPress={() => pin(item, true)} />
+        <IconButton icon="star" label={labels.pin} tooltip={labels.pin} variant="ghost" size="xs" onPress={() => pin(item, true)} />
       )}
     </Row>
   )

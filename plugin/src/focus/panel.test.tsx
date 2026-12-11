@@ -222,3 +222,18 @@ test('cancelling writes nothing', async () => {
   assert.equal(stored(), 'local = 🏠 집')
   assert.equal(panel.find({ type: 'Input' }), null)
 })
+
+test('a bot whose chat is named after it shows its name once; other rows keep their summary', async () => {
+  const lead = threeEnvironments.bots.pinned[0]!
+  const bots = { pinned: [{ ...lead, name: '👑 Bob-bot', title: '👑 Bob-bot', summary: 'Bob-bot' }], folded: [] }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, bots }), locale: 'en' })
+  assert.equal(panel.findAll({ text: /Bob-bot/ }).length, 1)
+  assert.ok(panel.find({ text: 'Keep the query string' }))
+})
+
+test('the star is the small size, and sits at the top of its row beside the age', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  const stars = panel.findAll({ type: 'IconButton', label: 'Keep on top' })
+  assert.ok(stars.length > 0)
+  assert.ok(stars.every((s) => s.props.size === 'xs'))
+})

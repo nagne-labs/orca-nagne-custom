@@ -1,7 +1,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { psResult } from './fixtures'
 import { liveStatus, summaryOf } from './model'
-import { remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
+import { createCliRemote, PANEL_PLUGIN, remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
 
 describe('reading a paired environment', () => {
   const sources = sourcesFromPs('e-work', psResult)
@@ -74,5 +74,18 @@ describe('finding the Orca CLI', () => {
     assert.equal(resolveCli('C:\\tools\\node', 'win32'), 'orca')
     assert.equal(resolveCli('/usr/bin/node', 'darwin'), 'orca')
     assert.equal(resolveCli('/usr/bin/node', 'linux'), 'orca')
+  })
+})
+
+describe('showing the panel', () => {
+  test('goes through `orca plugin open <key> --panel focus`, which opens it without toggling', async () => {
+    const calls: string[][] = []
+    const remote = createCliRemote('orca', async (_cli, args) => {
+      calls.push(args)
+      return {}
+    })
+    await remote.showPanel()
+    assert.deepEqual(calls, [['plugin', 'open', PANEL_PLUGIN, '--panel', 'focus']])
+    assert.equal(PANEL_PLUGIN, 'local.nagne-custom')
   })
 })

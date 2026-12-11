@@ -222,6 +222,21 @@ export function advanceSeen(
   return next
 }
 
+/** Letters and digits only, lower case: `👑 Bob-bot` and `bob bot` compare equal. */
+function plain(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+/** Whether a line under a row only says the row's own name again (an emoji or punctuation apart). */
+export function repeatsName(line: string | null | undefined, ...names: (string | null | undefined)[]): boolean {
+  const text = plain(line ?? '')
+  if (!text) return false
+  return names.some((name) => {
+    const other = plain(name ?? '')
+    return other !== '' && (text === other || text.includes(other) || other.includes(text))
+  })
+}
+
 /** A short line for the row: the agent's task, else its tab title. */
 export function summaryOf(agents: readonly AgentRow[]): { agent: string | null; summary: string | null; since: number | null } {
   const ordered = [...agents].sort((a, b) => rank(a.state) - rank(b.state) || b.stateStartedAt - a.stateStartedAt)

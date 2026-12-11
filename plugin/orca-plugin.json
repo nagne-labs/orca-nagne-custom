@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Personal Orca customizations. First one: a Focus panel with one section per environment (this Mac and paired Orca servers) where live and recent workspaces are listed, work quiet for days folds away, starred workspaces and bots stay on top, and bots show their pictures.",
   "license": "MIT",
   "engines": {
@@ -41,7 +41,14 @@
         "text": "Focus",
         "icon": "activity",
         "tone": "neutral",
-        "tooltip": "Focus: workspaces that need you"
+        "tooltip": "Focus: workspaces that need you",
+        "command": "focus.show"
+      }
+    ],
+    "commands": [
+      {
+        "id": "focus.show",
+        "title": "Focus: show the panel"
       }
     ],
     "settings": [

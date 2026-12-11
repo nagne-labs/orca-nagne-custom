@@ -100,12 +100,12 @@ export function statusBarText(counts: Record<LiveStatus, number>): {
   tooltip: string
 } {
   const parts: string[] = []
-  if (counts.input) parts.push(`${counts.input}!`)
-  if (counts.done) parts.push(`${counts.done}✓`)
-  if (counts.working) parts.push(`${counts.working}…`)
+  if (counts.working) parts.push(`작업 ${counts.working}`)
+  if (counts.input) parts.push(`기다림 ${counts.input}`)
+  if (counts.done) parts.push(`완료 ${counts.done}`)
   const tone = counts.input ? 'warning' : counts.done ? 'success' : counts.working ? 'accent' : 'neutral'
-  const tooltip = `Focus: ${counts.input} need you, ${counts.done} finished (not opened), ${counts.working} working`
-  return { text: parts.length ? parts.join(' ') : '0', tone, tooltip }
+  const tooltip = `Focus: ${counts.working} working, ${counts.input} waiting for you, ${counts.done} finished (not opened). Press to show the panel.`
+  return { text: parts.length ? `Focus ● ${parts.join(' · ')}` : 'Focus', tone, tooltip }
 }
 
 const NO_REMOTE: RemoteRead = { envs: [], sources: [] }
@@ -243,13 +243,21 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     return next
   }
 
+  /** What the status bar shows now; it is redrawn only when this changes. */
+  let lastBar = ''
+
   async function publish(next: FocusSnapshot): Promise<void> {
     const changed = JSON.stringify({ ...next, generatedAt: 0 }) !== JSON.stringify({ ...snapshot, generatedAt: 0 })
     snapshot = next
     if (!changed) return
     orca.panels.post('focus.changed', next)
     const bar = statusBarText(next.counts)
-    await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...bar, visible: true }).catch(() => undefined)
+    const shown = JSON.stringify(bar)
+    if (shown === lastBar) return
+    lastBar = shown
+    await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...bar, visible: true }).catch(() => {
+      lastBar = ''
+    })
   }
 
   /** One refresh at a time; a request during one runs once more after it. */
@@ -320,7 +328,15 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     return refresh()
   })
 
+  /** The status bar button and the `focus.show` command: bring the Focus panel back from anywhere. */
+  const showCommand = orca.commands.register('focus.show', async () => {
+    if (!deps.remote) return 'Focus panel is not available here'
+    await deps.remote.showPanel((await readSettings(orca)).orcaCli)
+    return 'Focus'
+  })
+
   const subscriptions = [
+    showCommand,
     orca.events.on('agent.status.changed', soon),
     orca.events.on('workspace.changed', async ({ context }) => {
       try {
