@@ -35,10 +35,6 @@ import '../protocol'
 
 const snapshot = atom<FocusSnapshot | null>(null)
 const failure = atom<string | null>(null)
-/** A short notice after pressing a row this window cannot open; it clears itself after NOTICE_MS. */
-const notice = atom(false)
-export const NOTICE_MS = 4000
-let noticeTimer: ReturnType<typeof setTimeout> | null = null
 /** A read is under way (the paired servers can take seconds): the refresh button turns. */
 const refreshing = atom(false)
 const searching = atom(false)
@@ -93,8 +89,7 @@ const LABELS = {
     emptyHint: 'Workspaces and bots of this Orca and its paired environments show up here.',
     refresh: 'Refresh',
     loading: 'Loading…',
-    failed: 'Something went wrong',
-    elsewhere: "Another computer's workspace can't be opened in this window yet"
+    failed: 'Something went wrong'
   },
   ko: {
     search: '검색 및 필터',
@@ -132,8 +127,7 @@ const LABELS = {
     emptyHint: '이 Orca와 페어링한 환경의 워크스페이스와 봇이 여기에 보여요.',
     refresh: '새로고침',
     loading: '불러오는 중…',
-    failed: '문제가 생겼어요',
-    elsewhere: '다른 기기 작업공간은 아직 이 창에서 열 수 없어요'
+    failed: '문제가 생겼어요'
   }
 }
 
@@ -218,18 +212,8 @@ async function load(refresh: boolean, retries = RETRIES): Promise<void> {
 
 let stopped = false
 
-/** A worktree of another computer opens nowhere: no window moves, and the panel says so for a moment. */
 function open(item: FocusItem): void {
-  void plugin.request('focus.open', { id: item.id }).then(({ opened }) => {
-    set(failure, null)
-    if (opened) return
-    set(notice, true)
-    if (noticeTimer) clearTimeout(noticeTimer)
-    noticeTimer = setTimeout(() => {
-      noticeTimer = null
-      set(notice, false)
-    }, NOTICE_MS)
-  }, fail)
+  void plugin.request('focus.open', { id: item.id }).then(() => set(failure, null), fail)
 }
 
 /** Which section's name is being edited (its environment id), and the text typed so far. */
@@ -265,9 +249,6 @@ export function setup(ctx: PanelContext): void {
     dispose: () => {
       stopped = true
       lookup++
-      if (noticeTimer) clearTimeout(noticeTimer)
-      noticeTimer = null
-      set(notice, false)
     }
   })
   ctx.subscriptions.push(plugin.on('focus.changed', showSnapshot))
@@ -669,10 +650,6 @@ export default function Panel() {
   const problem = error ? (
     <Callout tone="danger" title={labels.failed}>
       {error}
-    </Callout>
-  ) : read(notice) ? (
-    <Callout tone="neutral" icon="info">
-      {labels.elsewhere}
     </Callout>
   ) : null
   if (!data) {

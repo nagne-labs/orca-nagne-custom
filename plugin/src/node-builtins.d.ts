@@ -9,6 +9,10 @@ declare module 'node:child_process' {
   ): unknown
 }
 
+declare module 'node:module' {
+  export function createRequire(filename: string): (path: string) => unknown
+}
+
 declare module 'node:os' {
   export function hostname(): string
 }
