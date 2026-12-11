@@ -80,6 +80,8 @@ export type FocusItem = {
   /** When the current status began, or the last activity of an idle row (ms). */
   since: number
   bot: boolean
+  /** A press can open it. False for a folder workspace (a bot's home, say) of a paired server: Orca cannot open one of those from another computer. */
+  openable: boolean
   pinned: boolean
   /** A bot's picture as a data URL, else null. */
   avatar: string | null
@@ -359,6 +361,7 @@ function toItem(source: Source, status: FocusStatus, pinned: boolean, now: numbe
     jobs: live ? jobsOf(source.agents) : [],
     since: live ? (info.since ?? (lastActivity || now)) : (status === 'done' && finishedAt) || lastActivity || (status === 'idle' ? 0 : now),
     bot: source.bot,
+    openable: source.env === LOCAL_ENV || !ws.id.slice(source.env.length + 1).startsWith('folder:'),
     pinned,
     avatar: source.avatar ?? null
   }

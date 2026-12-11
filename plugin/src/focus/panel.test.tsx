@@ -296,12 +296,13 @@ test('the refresh button turns into a spinner while the read is under way, then 
   assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
 })
 
-test('pressing a row the worker could not open shows its hint as a note, not an error', async () => {
-  const hint = '이 항목은 🏢 회사의 Orca 사이드바에서 열어 주세요'
-  const host = mockHost({ requests: { 'focus.list': () => threeEnvironments, 'focus.open': () => ({ opened: false, hint }) } })
-  panel = await mount(panelModule, { host, locale: 'en' })
-  await panel.press({ role: 'button', text: /Payment webhook retry/ })
-  assert.ok(panel.find({ text: hint }))
-  assert.equal(panel.find({ text: /Something went wrong/ }), null)
-  assert.deepEqual(panel.errors, [])
+test('a row that cannot be opened keeps its title, status and age but is not pressable', async () => {
+  const base = threeEnvironments.environments[0]!.active[1]!
+  const closed = { ...base, id: 'e-home folder:1', title: '👑 Home bot', name: 'Home bot', openable: false }
+  const env = { ...threeEnvironments.environments[0]!, active: [closed, base] }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, environments: [env, ...threeEnvironments.environments.slice(1)] }), locale: 'en' })
+  assert.ok(panel.find({ text: /Home bot/ }))
+  assert.equal(panel.find({ role: 'button', text: /Home bot/ }), null)
+  assert.ok(panel.find({ role: 'button', text: /Fix login redirect/ }))
 })
+

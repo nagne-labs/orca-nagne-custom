@@ -2,6 +2,26 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.7.4
+
+### Changed: rows of another computer's folders are not pressable, and say nothing
+
+- Symptom (owner): pressing a bot row showed "🏠 집의 Orca에서 👑 Bob-bot Home 채팅을 열었습니다. 이 화면에 보이지
+  않으면 사이드바의 봇 폴더에서 열어 주세요", and the owner said "이거 안 보였으면 좋겠다". The company window did not
+  change to that bot.
+- Cause: 0.7.3 `openRemoteBot()` ran `orca bot chats open --focus`, which opens and activates the chat in the
+  **home Mac's** window, with no effect here and a visible side effect over there; 0.7.2's note was the same dead end.
+- Fix: both messages and `openBot()` are removed (`src/focus/worker.ts`, `src/focus/remote.ts`, the `hint` of
+  `focus.open` in `src/protocol.ts`, the note in `src/focus/panel.tsx`). `FocusItem.openable` (set in `toItem()`
+  in `src/focus/model.ts`) is false for a folder workspace of a paired server (bot homes, `folder:` ids); `StarRow()`
+  draws such a row as a plain line (title, status, age and the star as before) without the pressable list item, so no
+  pointer or press effect; `focus.open` does nothing for it. Ordinary workspaces of a paired server and everything
+  on this PC open as before.
+- Status bar buttons: a button cannot be made unpressable after the manifest, so rows that cannot be opened get
+  no button of their own (`updateJumpButtons()`); the tooltip still lists them.
+- Tests: `worker.test.ts` (no CLI call, nothing opened, the ordinary row still opens; buttons skip the row, fails
+  without the filter), `panel.test.tsx` (the row keeps its text but has no button).
+
 ## 0.7.3
 
 ### Changed: a bot row of a paired server opens the bot's Home chat

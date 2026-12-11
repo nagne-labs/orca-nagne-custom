@@ -77,26 +77,6 @@ describe('finding the Orca CLI', () => {
   })
 })
 
-describe('a bot of a paired server', () => {
-  test('lists its chats and opens the one called Home with --focus; no Home chat opens nothing', async () => {
-    const calls: string[][] = []
-    const answers: Record<string, unknown> = { chats: { chats: [{ id: 'c-9', title: 'task' }, { id: 'c-1', title: 'Home' }] } }
-    const remote = createCliRemote('orca', async (_cli, args) => {
-      calls.push(args)
-      return args[2] === 'open' ? {} : answers.chats
-    })
-    assert.equal(await remote.openBot('e-1', '👑 Bob-bot'), true)
-    assert.deepEqual(calls, [
-      ['bot', 'chats', '--bot', '👑 Bob-bot', '--environment', 'e-1'],
-      ['bot', 'chats', 'open', 'c-1', '--bot', '👑 Bob-bot', '--environment', 'e-1', '--focus']
-    ])
-    answers.chats = { chats: [{ id: 'c-9', title: 'task' }] }
-    calls.length = 0
-    assert.equal(await remote.openBot('e-1', 'x'), false)
-    assert.equal(calls.length, 1)
-  })
-})
-
 describe('showing the panel', () => {
   test('goes through `orca plugin open <key> --panel focus`, which opens it without toggling', async () => {
     const calls: string[][] = []

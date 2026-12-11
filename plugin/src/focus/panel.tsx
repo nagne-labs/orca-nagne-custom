@@ -32,8 +32,6 @@ const snapshot = atom<FocusSnapshot | null>(null)
 const failure = atom<string | null>(null)
 /** A read is under way (the paired servers can take seconds): the refresh button turns. */
 const refreshing = atom(false)
-/** A short note that is not an error, e.g. a folder workspace of another computer cannot be opened from here. */
-const notice = atom<string | null>(null)
 
 /** The workspace Orca shows now, for the row highlight. */
 const focused = atom<string | null>(null)
@@ -138,10 +136,7 @@ async function load(refresh: boolean, retries = RETRIES): Promise<void> {
 let stopped = false
 
 function open(item: FocusItem): void {
-  void plugin.request('focus.open', { id: item.id }).then((answer) => {
-    set(failure, null)
-    set(notice, answer.hint ?? null)
-  }, fail)
+  void plugin.request('focus.open', { id: item.id }).then(() => set(failure, null), fail)
 }
 
 /** Which section's name is being edited (its environment id), and the text typed so far. */
@@ -301,11 +296,19 @@ function StarRow({ item }: { item: FocusItem }) {
   return (
     <Row gap="xs" align="start">
       <Box grow shrink minWidth={0}>
-        <List label={item.title}>
-          <ListItem current={item.id === read(focused)} onPress={() => open(item)}>
+        {item.openable ? (
+          <List label={item.title}>
+            <ListItem current={item.id === read(focused)} onPress={() => open(item)}>
+              <Line item={item} />
+            </ListItem>
+          </List>
+        ) : (
+          // Not pressable (a folder workspace of a paired server cannot be opened from here): the same
+          // line, status and age included, with no list item to press.
+          <Box paddingX="sm" paddingY="xs">
             <Line item={item} />
-          </ListItem>
-        </List>
+          </Box>
+        )}
       </Box>
       {/* Orca's buttons draw in one color whatever their tone, and a text star is tiny, so a kept row
           shows a yellow star emoji in a pressable cell; the others show the outline star icon. */}
@@ -468,7 +471,6 @@ export default function Panel() {
       )}
     </Row>
   )
-  const note = read(notice) ? <Callout tone="neutral">{read(notice)}</Callout> : null
   const problem = error ? (
     <Callout tone="danger" title={labels.failed}>
       {error}
@@ -491,7 +493,6 @@ export default function Panel() {
       <Stack gap="sm">
         {header}
         {problem}
-        {note}
         <EmptyState icon="check" title={labels.empty} description={labels.emptyHint} />
       </Stack>
     )
@@ -500,7 +501,6 @@ export default function Panel() {
     <Stack gap="md">
       {header}
       {problem}
-      {note}
       <Bots bots={data.bots} />
       {data.environments.map((section) => (
         <Environment key={section.id} section={section} />

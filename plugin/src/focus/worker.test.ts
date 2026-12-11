@@ -65,8 +65,7 @@ const fresh = () => worker!.request('focus.list', { refresh: true })
 /** Orca shows this workspace now, as when you click it in the sidebar. */
 const focus = (workspaceId: string) => worker!.emit('workspace.changed', { context: { workspaceId, branch: 'b', displayName: workspaceId, terminals: [] } })
 
-function fakeRemote(read: (cli?: string) => Promise<RemoteRead>, hasHome = false) {
-  const bots: [string, string][] = []
+function fakeRemote(read: (cli?: string) => Promise<RemoteRead>) {
   const opened: [string, string][] = []
   const shown: (string | undefined)[] = []
   const remote: RemoteSource = {
@@ -74,15 +73,11 @@ function fakeRemote(read: (cli?: string) => Promise<RemoteRead>, hasHome = false
     open: async (envId, selector) => {
       opened.push([envId, selector])
     },
-    openBot: async (envId, bot) => {
-      bots.push([envId, bot])
-      return hasHome
-    },
     showPanel: async (cli) => {
       shown.push(cli)
     }
   }
-  return { remote, opened, shown, bots }
+  return { remote, opened, shown }
 }
 const workEnv = { id: 'e-work', name: 'orca-Work', error: null }
 
@@ -473,38 +468,28 @@ test('the last snapshot is kept in plugin storage', async () => {
   assert.ok(stored && Array.isArray(stored.environments))
 })
 
-test('a folder workspace of a paired server that is not a bot with a Home chat is not opened through the CLI, and says where to open it', async () => {
+test('a folder workspace of a paired server (a bot home) cannot be pressed: nothing is opened, nothing is said', async () => {
   const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
-  const host = await start({ remote, settings: { environments: 'orca-Work = 🏢 회사' } })
+  const host = await start({ remote })
   const snap = await fresh()
   const folder = snap.bots.folded[0]!
   assert.ok(folder.id.startsWith('e-work folder:'))
-  const answer = await worker!.request('focus.open', { id: folder.id })
-  assert.equal(answer.opened, false)
-  assert.match(answer.hint ?? '', /🏢 회사.*사이드바/)
+  assert.equal(folder.openable, false)
+  assert.deepEqual(await worker!.request('focus.open', { id: folder.id }), { opened: false })
   assert.deepEqual(opened, [])
   assert.equal(host.callsOf('workspace.open').length, 0)
-  assert.deepEqual(worker!.refusals, [])
+  // An ordinary workspace of the same server is still pressable.
+  const work = snap.environments[1]!.active[0]!
+  assert.equal(work.openable, true)
+  assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: true })
 })
 
-test('the same folder through the status bar button gives the hint instead of an error', async () => {
-  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
-  await start({ remote, settings: { environments: 'orca-Work = 🏢 회사' } })
-  const snap = await fresh()
-  await worker!.request('focus.pin', { id: snap.bots.folded[0]!.id, pinned: true })
-  const result = await worker!.command('focus.go1')
-  assert.match(String(result), /사이드바/)
-  assert.deepEqual(opened, [])
-})
-
-test('a bot of a paired server opens its Home chat in that server, and says so', async () => {
-  const { remote, opened, bots } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }), true)
-  await start({ remote, settings: { environments: 'orca-Work = 🏢 회사' } })
-  const snap = await fresh()
-  const bot = snap.bots.folded[0]!
-  const answer = await worker!.request('focus.open', { id: bot.id })
-  assert.equal(answer.opened, true)
-  assert.match(answer.hint ?? '', /🏢 회사의 Orca에서 .*Home 채팅을 열었습니다/)
-  assert.deepEqual(bots, [['e-work', bot.name]])
-  assert.deepEqual(opened, [])
+test('status bar buttons skip rows that cannot be opened', async () => {
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+  const host = await start({ remote })
+  await fresh()
+  await worker!.request('focus.pin', { id: (await fresh()).bots.folded[0]!.id, pinned: true })
+  await fresh()
+  const texts = (host.callsOf('statusBar.update') as unknown as { id: string; text?: string }[]).filter((u) => u.id.startsWith('focus-') && u.text).map((u) => u.text)
+  assert.ok(texts.every((t) => !t!.includes('Lead bot')))
 })
