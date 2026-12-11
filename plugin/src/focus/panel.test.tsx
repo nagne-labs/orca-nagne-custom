@@ -58,9 +58,9 @@ test('lists each environment; a busy one is open, quiet and unreachable ones are
 test('quiet rows 3 days or older sit in a closed fold that remembers being opened', async () => {
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
   assert.equal(panel.find({ text: 'web · Old idle branch' }), null)
-  assert.equal(isOpen('Quiet 3d+ 3'), false)
-  await panel.toggle(fold('Quiet 3d+ 3'))
-  assert.equal(isOpen('Quiet 3d+ 3'), true)
+  assert.ok(panel.find({ text: /▸ Quiet 3/ }))
+  await panel.press({ role: 'button', text: /Quiet 3/ })
+  assert.ok(panel.find({ text: /▾ Quiet 3/ }))
   assert.ok(panel.find({ text: 'web · Old idle branch' }))
   assert.ok(panel.find({ text: '2 more not listed' }))
   assert.deepEqual(panel.persisted.plugin['focus.view'], { env: {}, older: { local: true }, bots: null })
@@ -69,7 +69,7 @@ test('quiet rows 3 days or older sit in a closed fold that remembers being opene
 test('a fold state saved by the previous version still draws', async () => {
   const persisted = { plugin: { 'focus.view': { env: { local: true }, idle: { local: true }, bots: true } } }
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en', persisted })
-  assert.equal(isOpen('Quiet 3d+ 3'), false)
+  assert.equal(panel.find({ text: 'web · Old idle branch' }), null)
   assert.deepEqual(panel.errors, [])
 })
 
@@ -116,10 +116,10 @@ test('a row tells its status by color only: no status word, a colored dot and ti
   assert.equal(tone('api · Fix login redirect'), undefined)
 })
 
-test('a working row spins; rows in other states do not', async () => {
+test('a working row shows Orca\'s own Spinner; rows in other states do not', async () => {
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
   // Home is open: one working row (Fix login redirect) and one that needs you; the starred bot works too.
-  assert.equal(panel.findAll({ type: 'Text', text: /^[◐◓◑◒]$/ }).length, 2)
+  assert.equal(panel.findAll({ type: 'Spinner' }).length, 2)
 })
 
 test('the row of the workspace Orca shows now is highlighted', async () => {
@@ -139,9 +139,170 @@ test('an unreachable environment says why when opened', async () => {
 })
 
 test('says so when there is nothing at all, and updates when the worker posts', async () => {
-  const empty: FocusSnapshot = { environments: [], bots: { pinned: [], folded: [] }, counts: { working: 0, input: 0, done: 0, seen: 0 }, foldDays: 3, focused: null, generatedAt: 1 }
+  const empty: FocusSnapshot = { environments: [], bots: { pinned: [], folded: [] }, counts: { working: 0, input: 0, done: 0, seen: 0 }, focused: null, generatedAt: 1 }
   panel = await mount(panelModule, { host: hostWith(empty), locale: 'en' })
   assert.ok(panel.find({ type: 'EmptyState' }))
   await panel.post('focus.changed', threeEnvironments)
   assert.ok(panel.find({ text: 'api · Fix login redirect' }))
 })
+
+/** The worker restarting under an open panel (a restart, an update, an idle recycle) fails its request. */
+function restartingWorker(failures: number) {
+  let calls = 0
+  return mockHost({
+    requests: {
+      'focus.list': () => {
+        calls += 1
+        if (calls <= failures) throw new Error('[plugin:local.nagne-custom] worker disconnected before responding')
+        return threeEnvironments
+      }
+    }
+  })
+}
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('a read that fails while the worker restarts is asked again, and the error goes away', async () => {
+  panel = await mount(panelModule, { host: restartingWorker(1), locale: 'en' })
+  assert.ok(panel.find({ text: /worker disconnected before responding/ }))
+  await sleep(panelModule.RETRY_MS + 300)
+  await panel.post('focus.noop', null)
+  assert.equal(panel!.find({ text: /worker disconnected before responding/ }), null)
+  assert.ok(panel.find({ text: 'api · Fix login redirect' }))
+})
+
+test('the error also goes away when the restarted worker posts its list', async () => {
+  panel = await mount(panelModule, { host: restartingWorker(99), locale: 'en' })
+  assert.ok(panel.find({ text: /worker disconnected before responding/ }))
+  await panel.post('focus.changed', threeEnvironments)
+  assert.equal(panel!.find({ text: /worker disconnected before responding/ }), null)
+})
+
+test('the spinner is not turned by a timer: a worker update leaves the same rows spinning', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  const before = panel.findAll({ type: 'Spinner' }).length
+  await panel.post('focus.changed', { ...threeEnvironments, generatedAt: threeEnvironments.generatedAt + 1 })
+  assert.equal(panel.findAll({ type: 'Spinner' }).length, before)
+  assert.equal(panel.findAll({ type: 'Text', text: /^[◐◓◑◒]$/ }).length, 0)
+})
+
+function renaming(settings: Record<string, string> = {}) {
+  return mockHost({ requests: { 'focus.list': () => threeEnvironments }, settings })
+}
+const pencil = (name: string) => ({ type: 'IconButton', label: `Rename ${name}` })
+const stored = () => panel!.host.data().settings.environments
+
+test('renaming a section writes its line into the Environment names setting', async () => {
+  panel = await mount(panelModule, { host: renaming(), locale: 'en' })
+  await panel.press(pencil('🏠 집'))
+  await panel.type({ type: 'Input' }, '🏢 회사', { replace: true, submit: true })
+  assert.equal(stored(), 'local = 🏢 회사')
+  assert.equal(panel.find({ type: 'Input' }), null)
+})
+
+test('a rename keeps the other names, comments and the order', async () => {
+  const text = '# my names\nlocal = 🏠 집\ne-work = 🏢 회사'
+  panel = await mount(panelModule, { host: renaming({ environments: text }), locale: 'en' })
+  await panel.press(pencil('🏢 회사'))
+  await panel.type({ type: 'Input' }, '💻 MBP', { replace: true, submit: true })
+  assert.equal(stored(), '# my names\nlocal = 🏠 집\ne-work = 💻 MBP')
+})
+
+test('an empty name removes the line, so the default name comes back', async () => {
+  panel = await mount(panelModule, { host: renaming({ environments: 'local = 🏠 집\ne-work = 🏢 회사' }), locale: 'en' })
+  await panel.press(pencil('🏠 집'))
+  await panel.type({ type: 'Input' }, '', { replace: true, submit: true })
+  assert.equal(stored(), 'e-work = 🏢 회사')
+})
+
+test('cancelling writes nothing', async () => {
+  panel = await mount(panelModule, { host: renaming({ environments: 'local = 🏠 집' }), locale: 'en' })
+  await panel.press(pencil('🏠 집'))
+  await panel.type({ type: 'Input' }, 'x')
+  await panel.press({ type: 'IconButton', label: 'Cancel' })
+  assert.equal(stored(), 'local = 🏠 집')
+  assert.equal(panel.find({ type: 'Input' }), null)
+})
+
+test('a bot whose chat is named after it shows its name once; other rows keep their summary', async () => {
+  const lead = threeEnvironments.bots.pinned[0]!
+  const bots = { pinned: [{ ...lead, name: '👑 Bob-bot', title: '👑 Bob-bot', summary: 'Bob-bot' }], folded: [] }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, bots }), locale: 'en' })
+  assert.equal(panel.findAll({ text: /Bob-bot/ }).length, 1)
+  assert.ok(panel.find({ text: 'Keep the query string' }))
+})
+
+test('the star is the small size, and sits at the top of its row beside the age', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  const stars = panel.findAll({ type: 'IconButton', label: 'Keep on top' })
+  assert.ok(stars.length > 0)
+  assert.ok(stars.every((s) => s.props.size === 'xs'))
+})
+
+test('the fold header is the smallest muted text, not a full-size title', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
+  const header = panel.find({ text: /▸ Quiet 3/ })
+  assert.ok(header)
+  assert.equal(header.props.size, 'xs')
+  assert.equal(header.props.muted, true)
+})
+
+test('a bot with a mascot shows the picture; one without shows its initial', async () => {
+  const lead = threeEnvironments.bots.pinned[0]!
+  const bots = {
+    pinned: [{ ...lead, name: '👑 Bob-bot', title: '👑 Bob-bot', avatar: 'assets/mascots/H1.webp' }],
+    folded: [{ ...lead, id: 'nb', name: '새봇', title: '새봇', avatar: null, pinned: false }]
+  }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, bots }), locale: 'en' })
+  assert.deepEqual(panel.findAll({ type: 'Image' }).map((i) => i.props.src), ['assets/mascots/H1.webp'])
+  assert.equal(panelModule.initialOf('새봇'), '새')
+  assert.equal(panelModule.initialOf('👑 Bob-bot'), 'B')
+  assert.equal(panelModule.initialOf('x봇'), 'X')
+  assert.equal(panelModule.initialOf('👑'), '?')
+})
+
+test('a workspace with two jobs shows both, and how many', async () => {
+  const base = threeEnvironments.environments[0]!.active[1]!
+  const jobs = [
+    { agent: 'claude', summary: 'Fix the login bug', state: 'working' as const, since: 1 },
+    { agent: 'codex', summary: 'Write the tests', state: 'working' as const, since: 2 }
+  ]
+  const env = { ...threeEnvironments.environments[0]!, active: [{ ...base, jobs }] }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, environments: [env, ...threeEnvironments.environments.slice(1)] }), locale: 'en' })
+  assert.ok(panel.find({ text: /Fix the login bug/ }))
+  assert.ok(panel.find({ text: /Write the tests/ }))
+  assert.ok(panel.find({ text: /×2/ }))
+})
+
+test('the refresh button turns into a spinner while the read is under way, then comes back', async () => {
+  let calls = 0
+  const host = mockHost({
+    requests: {
+      'focus.list': async () => {
+        calls += 1
+        if (calls > 1) await sleep(400)
+        return threeEnvironments
+      }
+    }
+  })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
+  const pressing = panel.press({ type: 'IconButton', label: 'Refresh' })
+  await sleep(100)
+  assert.ok(panel.find({ type: 'Spinner', label: 'Loading…' }))
+  await pressing
+  await sleep(500)
+  await panel.post('focus.noop', null)
+  assert.equal(panel.find({ type: 'Spinner', label: 'Loading…' }), null)
+  assert.ok(panel.find({ type: 'IconButton', label: 'Refresh' }))
+})
+
+test('a bot row of a paired server is pressable and asks the worker to open it', async () => {
+  const base = threeEnvironments.environments[0]!.active[1]!
+  const bot = { ...base, id: 'e-home folder:1', title: '👑 Home bot', name: 'Home bot', bot: true }
+  const env = { ...threeEnvironments.environments[0]!, active: [bot, base] }
+  const log = { opened: [] as string[], pins: [] as [string, boolean][] }
+  panel = await mount(panelModule, { host: hostWith({ ...threeEnvironments, environments: [env, ...threeEnvironments.environments.slice(1)] }, log), locale: 'en' })
+  await panel.press({ role: 'button', text: /Home bot/ })
+  assert.deepEqual(log.opened, ['e-home folder:1'])
+})
+

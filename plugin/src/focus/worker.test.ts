@@ -2,11 +2,11 @@ import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 
 import type { OrcaWorkerApi } from 'orca/worker'
 import { psResult } from './fixtures'
 import { remoteId, sourcesFromPs, type RemoteRead, type RemoteSource } from './remote'
-import { activateFocus } from './worker'
+import { activateFocus, ago } from './worker'
 import type { FocusItem } from './model'
 
 /** Every quiet row of a section, listed or folded. */
-const quietOf = (s?: { recent: FocusItem[]; older: FocusItem[] }) => (s ? [...s.recent, ...s.older] : [])
+const quietOf = (s?: { older: FocusItem[] }) => (s ? [...s.older] : [])
 
 let worker: TestWorker | undefined
 afterEach(async () => {
@@ -65,15 +65,19 @@ const fresh = () => worker!.request('focus.list', { refresh: true })
 /** Orca shows this workspace now, as when you click it in the sidebar. */
 const focus = (workspaceId: string) => worker!.emit('workspace.changed', { context: { workspaceId, branch: 'b', displayName: workspaceId, terminals: [] } })
 
-function fakeRemote(read: () => Promise<RemoteRead>) {
+function fakeRemote(read: (cli?: string) => Promise<RemoteRead>) {
   const opened: [string, string][] = []
+  const shown: (string | undefined)[] = []
   const remote: RemoteSource = {
     read,
     open: async (envId, selector) => {
       opened.push([envId, selector])
+    },
+    showPanel: async (cli) => {
+      shown.push(cli)
     }
   }
-  return { remote, opened }
+  return { remote, opened, shown }
 }
 const workEnv = { id: 'e-work', name: 'orca-Work', error: null }
 
@@ -295,4 +299,202 @@ test('with paired environments turned off, only this machine is read', async () 
   const snap = await fresh()
   assert.equal(reads, 0)
   assert.deepEqual(snap.environments.map((s) => s.id), ['local'])
+})
+
+test('the Orca CLI path setting is passed to the paired read, empty when unset', async () => {
+  const seen: (string | undefined)[] = []
+  const { remote } = fakeRemote(async (cli) => {
+    seen.push(cli)
+    return { envs: [workEnv], sources: [] }
+  })
+  await start({ remote, settings: { orcaCli: ' C:\\Orca\\resources\\bin\\orca.exe ' } })
+  await fresh()
+  assert.equal(seen.at(-1), 'C:\\Orca\\resources\\bin\\orca.exe')
+})
+
+test('without an Orca CLI path setting the paired read gets an empty one', async () => {
+  const seen: (string | undefined)[] = []
+  const { remote } = fakeRemote(async (cli) => {
+    seen.push(cli)
+    return { envs: [workEnv], sources: [] }
+  })
+  await start({ remote })
+  await fresh()
+  assert.equal(seen.at(-1), '')
+})
+
+test('the status bar shows the totals as words and is redrawn only when they change', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  await fresh()
+  const bars = () => host.callsOf('statusBar.update') as unknown as { text: string; tone: string }[]
+  assert.equal(bars().at(-1)?.text, 'Focus ● 작업 1')
+  const drawn = bars().length
+  await fresh()
+  await fresh()
+  assert.equal(bars().length, drawn)
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('done', true)))
+  await fresh()
+  assert.equal(bars().at(-1)?.text, 'Focus ● 완료 1')
+  host.respond('workspace.list', list(row('inactive', false)))
+  await fresh()
+  assert.equal(bars().at(-1)?.text, 'Focus ● 완료 1')
+})
+
+test('the status bar button runs focus.show, which shows the panel through the CLI with the CLI path setting', async () => {
+  const { remote, shown } = fakeRemote(async () => ({ envs: [], sources: [] }))
+  await start({ remote, settings: { orcaCli: 'C:\\Orca\\resources\\bin\\orca.exe' } })
+  assert.equal(await worker!.command('focus.show'), 'Focus')
+  assert.deepEqual(shown, ['C:\\Orca\\resources\\bin\\orca.exe'])
+})
+
+test('the status bar tooltip lists waiting, then finished, then working rows with their age, and says so when empty', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  await fresh()
+  const tooltip = () => (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip
+  assert.match(tooltip(), /^• This .+ · api · Fix login · (방금|\d+(분|시간|일))$/)
+
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('done', true)))
+  await fresh()
+  assert.match(tooltip(), /^• This .+ · api · Fix login(?: · (방금|\d+(분|시간|일)))?$/)
+
+  host.respond('workspace.list', list(row('inactive', false)))
+  await focus('ws-1')
+  await fresh()
+  assert.equal(tooltip(), '확인할 것 없음')
+})
+
+test('the tooltip has at most 12 lines and counts the rest', async () => {
+  const many = Array.from({ length: 15 }, (_, n) => row('working', false, { id: `w${n}`, name: `job ${n}` }))
+  const host = await start({ workspaces: list(...many) })
+  await focus('elsewhere')
+  await fresh()
+  const lines = (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip.split('\n')
+  assert.equal(lines.length, 13)
+  assert.equal(lines.at(-1), '• 외 3개')
+})
+
+test('how long ago, in the tooltip', () => {
+  const now = 10 * 24 * 3600_000
+  assert.equal(ago(now - 20_000, now), '방금')
+  assert.equal(ago(now - 5 * 60_000, now), '5분')
+  assert.equal(ago(now - 3 * 3600_000, now), '3시간')
+  assert.equal(ago(now - 2 * 24 * 3600_000, now), '2일')
+})
+
+test('a workspace whose terminal was closed is not left working', async () => {
+  const closed = row('working', false, { status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: LAST } })
+  await start({ workspaces: list(closed) })
+  await focus('elsewhere')
+  const snap = await fresh()
+  assert.equal(snap.counts.working, 0)
+  assert.deepEqual(statusOfRow(snap), ['idle'])
+})
+
+test('an agent left with exit does not keep its workspace working, but an unreadable agent list does not decide', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  assert.equal((await fresh()).counts.working, 1)
+  // Orca still says working, its agent list is empty: the agent is gone.
+  host.respond('agents.list', { agents: [] })
+  assert.equal((await fresh()).counts.working, 0)
+})
+
+test('a finished mark goes when the workspace has no terminal left', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  host.respond('agents.list', agents)
+  assert.equal((await fresh()).counts.working, 1)
+  // The agent stops: finished, until opened.
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('inactive', false)))
+  assert.equal((await fresh()).counts.done, 1)
+  // Its terminal is closed.
+  host.respond('workspace.list', list(row('inactive', false, { status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: LAST } })))
+  const snap = await fresh()
+  assert.equal(snap.counts.done, 0)
+  assert.deepEqual(statusOfRow(snap), ['idle'])
+})
+
+test('two agents working in one workspace are two jobs, each listed', async () => {
+  const two = {
+    agents: [
+      { terminalId: 't1', title: 'claude', agent: 'claude', state: 'working', stateStartedAt: 900, task: { title: 'Fix the login bug' } },
+      { terminalId: 't2', title: 'codex', agent: 'codex', state: 'working', stateStartedAt: 800, task: { title: 'Write the tests' } }
+    ]
+  }
+  const host = await start()
+  await focus('elsewhere')
+  host.respond('agents.list', two)
+  const snap = await fresh()
+  const item = snap.environments[0]!.active[0]!
+  assert.equal(snap.counts.working, 1)
+  assert.deepEqual(item.jobs.map((j) => j.summary), ['Fix the login bug', 'Write the tests'])
+  const tooltip = (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip
+  assert.match(tooltip, /Fix login \(2개\)/)
+})
+
+test('status bar buttons go straight to the most urgent workspaces, and hide when there are none', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  await fresh()
+  const updates = () => host.callsOf('statusBar.update') as unknown as { id: string; text?: string; visible?: boolean }[]
+  const last = (id: string) => updates().filter((u) => u.id === id).at(-1)
+  assert.equal(last('focus-1')?.text, '● Fix login')
+  assert.equal(last('focus-1')?.visible, true)
+  assert.equal(last('focus-2')?.visible, false)
+
+  await worker!.command('focus.go1')
+  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: 'ws-1' })
+  assert.equal(await worker!.command('focus.go2'), 'nothing to go to')
+
+  host.respond('agents.list', { agents: [] })
+  host.respond('workspace.list', list(row('inactive', false)))
+  await fresh()
+  assert.equal(last('focus-1')?.text, '✓ Fix login')
+  await focus('ws-1')
+  await fresh()
+  assert.equal(last('focus-1')?.visible, false)
+})
+
+test('the last snapshot is kept in plugin storage', async () => {
+  const host = await start()
+  await focus('elsewhere')
+  await fresh()
+  const stored = host.data().storage['focus.snapshot'] as { environments: unknown[] } | undefined
+  assert.ok(stored && Array.isArray(stored.environments))
+})
+
+test('a folder workspace of a paired server (a bot home) opens with workspace.open and its own folder id, not the CLI', async () => {
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+  const host = await start({ remote })
+  const snap = await fresh()
+  const folder = snap.bots.folded[0]!
+  assert.ok(folder.id.startsWith('e-work folder:'))
+  assert.deepEqual(await worker!.request('focus.open', { id: folder.id }), { opened: true })
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: folder.id.slice('e-work '.length) }])
+  assert.deepEqual(opened, [])
+  // An ordinary worktree of the same server still goes through the CLI.
+  const work = snap.environments[1]!.active[0]!
+  assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: true })
+  assert.deepEqual(opened, [['e-work', work.id.slice('e-work '.length)]])
+  assert.equal(host.callsOf('workspace.open').length, 1)
+})
+
+test('a bot of a paired server gets a status bar button, which opens its folder', async () => {
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
+  const host = await start({ remote })
+  await focus('elsewhere')
+  const bot = (await fresh()).bots.folded[0]!
+  await worker!.request('focus.pin', { id: bot.id, pinned: true })
+  await fresh()
+  const updates = host.callsOf('statusBar.update') as unknown as { id: string; text?: string; visible?: boolean }[]
+  const n = ['focus-1', 'focus-2', 'focus-3'].findIndex((id) => updates.filter((u) => u.id === id).at(-1)?.text?.includes('Lead bot'))
+  assert.notEqual(n, -1)
+  await worker!.command(`focus.go${n + 1}`)
+  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: bot.id.slice('e-work '.length) })
+  assert.deepEqual(opened, [])
 })

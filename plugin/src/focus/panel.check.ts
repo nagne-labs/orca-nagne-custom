@@ -21,7 +21,7 @@ export default defineCheck({
   },
   unfolded: {
     results,
-    settings: { pairedEnvironments: false, environments: envNames, foldDays: 0 },
+    settings: { pairedEnvironments: false, environments: envNames },
     persisted: { plugin: { 'focus.view': { env: {}, older: { local: true }, bots: true } } }
   }
 })

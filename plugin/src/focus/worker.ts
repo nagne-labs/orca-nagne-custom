@@ -11,6 +11,7 @@ import {
   isBotWorkspace,
   liveStatus,
   LOCAL_ENV,
+  localName,
   newlyDone,
   parseEnvLabels,
   watchedItems,
@@ -18,32 +19,49 @@ import {
   type AgentRow,
   type EnvMeta,
   type FinishedMemory,
+  type FocusItem,
   type FocusSnapshot,
   type LiveStatus,
   type SeenMemory,
   type Source,
   type WorkspaceRow
 } from './model'
-import type { AvatarSource } from './avatar'
+import { hostname } from 'node:os'
+import { DEFAULT_MASCOTS, mascotByName, parseMascots, type AvatarSource } from './avatar'
 import { selectorOf, type RemoteRead, type RemoteSource } from './remote'
 import '../protocol'
+
+function thisMachine(): string {
+  try {
+    return localName(process.platform, hostname())
+  } catch {
+    return localName(process.platform)
+  }
+}
+const LOCAL_NAME = thisMachine()
 
 export const STATUS_BAR_ID = 'focus'
 const STATE_KEY = 'focus.state'
 const PINS_KEY = 'focus.pins'
-const POLL_MS = 15_000
-/** Each paired environment costs one CLI run per read, so they are read less often. */
-const REMOTE_POLL_MS = 60_000
+const SNAPSHOT_KEY = 'focus.snapshot'
+/**
+ * The only timer. This machine is refreshed by Orca's events (agent status, workspace changed, created,
+ * removed), but closing a terminal sends none (checked on Orca 1.4.304: a terminal created and closed in a
+ * workspace produced no event), and a paired server's events never reach a plugin. So once a minute the paired
+ * servers are read through the CLI (one run each) and this machine is refreshed with them.
+ */
+const HEARTBEAT_MS = 60_000
 const DEBOUNCE_MS = 300
 
 type Stored = { seen: SeenMemory; done: string[]; busy?: string[]; finished?: FinishedMemory }
 
 type Settings = {
   seenLingerMinutes: number
-  foldDays: number
   environments: string
   pairedEnvironments: boolean
   notifyOnDone: boolean
+  orcaCli: string
+  botMascots: string
 }
 
 function count(value: unknown, fallback: number): number {
@@ -55,19 +73,21 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
   const all = await orca.settings.get()
   return {
     seenLingerMinutes: count(all.seenLingerMinutes, 0),
-    foldDays: count(all.foldDays, 3),
     environments: typeof all.environments === 'string' ? all.environments : '',
     pairedEnvironments: all.pairedEnvironments !== false,
-    notifyOnDone: all.notifyOnDone === true
+    notifyOnDone: all.notifyOnDone === true,
+    orcaCli: typeof all.orcaCli === 'string' ? all.orcaCli.trim() : '',
+    botMascots: typeof all.botMascots === 'string' ? all.botMascots : DEFAULT_MASCOTS
   }
 }
 
-async function agentsOf(orca: OrcaWorkerApi, workspaceId: string): Promise<AgentRow[]> {
+/** The agents of a workspace, or null when Orca could not say. */
+async function agentsOf(orca: OrcaWorkerApi, workspaceId: string): Promise<AgentRow[] | null> {
   try {
     const answer = await orca.host.call('agents.list', { workspaceId })
     return answer.agents as AgentRow[]
   } catch {
-    return []
+    return null
   }
 }
 
@@ -81,18 +101,63 @@ async function hiddenProjects(orca: OrcaWorkerApi): Promise<Set<string>> {
   }
 }
 
-export function statusBarText(counts: Record<LiveStatus, number>): {
+const TOOLTIP_ROWS = 12
+
+/** `방금`, `5분`, `3시간`, `2일`: how long ago, for a tooltip line. */
+export function ago(since: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - since) / 60_000))
+  if (minutes < 1) return '방금'
+  if (minutes < 60) return `${minutes}분`
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}시간`
+  return `${Math.floor(minutes / 60 / 24)}일`
+}
+
+/**
+ * The tooltip of the status bar button: waiting rows, then finished ones not opened yet, then the
+ * working ones, one `• environment · name · age` line each (a working row's age is the time since it
+ * started), at most 12, then `• 외 N개`; `확인할 것 없음` when there is nothing. The bullet keeps the
+ * entries apart if Orca shows the tooltip on one line.
+ */
+/** The rows that need a look, in the tooltip's order: waiting, finished and not opened, then working. */
+export function attentionRows(snapshot: FocusSnapshot): FocusItem[] {
+  const order = ['input', 'done', 'working']
+  return watchedItems(snapshot)
+    .filter((i) => order.includes(i.status))
+    .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.since - a.since)
+}
+
+/** How many workspaces get a status bar button of their own. */
+export const JUMP_BUTTONS = 3
+
+/** A button's text: a mark for the status and a short title, e.g. `● server-task`. */
+export function jumpText(item: FocusItem): string {
+  const mark = item.status === 'input' ? '!' : item.status === 'done' ? '✓' : '●'
+  const title = [...(item.name || item.title)]
+  return `${mark} ${title.length > 14 ? `${title.slice(0, 13).join('')}…` : title.join('')}`
+}
+
+export function tooltipText(snapshot: FocusSnapshot, now: number): string {
+  const names = new Map(snapshot.environments.map((s) => [s.id, s.name]))
+  const rows = attentionRows(snapshot)
+  const lines = rows.slice(0, TOOLTIP_ROWS).map((i) => {
+    const where = i.bot ? '봇' : (names.get(i.env) ?? i.env)
+    return `• ${where} · ${i.title}${i.jobs.length > 1 ? ` (${i.jobs.length}개)` : ''}${i.since > 0 ? ` · ${ago(i.since, now)}` : ''}`
+  })
+  if (rows.length > TOOLTIP_ROWS) lines.push(`• 외 ${rows.length - TOOLTIP_ROWS}개`)
+  return lines.length ? lines.join('\n') : '확인할 것 없음'
+}
+
+export function statusBarText(counts: Record<LiveStatus, number>, tooltip: string): {
   text: string
   tone: 'neutral' | 'accent' | 'success' | 'warning'
   tooltip: string
 } {
   const parts: string[] = []
-  if (counts.input) parts.push(`${counts.input}!`)
-  if (counts.done) parts.push(`${counts.done}✓`)
-  if (counts.working) parts.push(`${counts.working}…`)
+  if (counts.working) parts.push(`작업 ${counts.working}`)
+  if (counts.input) parts.push(`기다림 ${counts.input}`)
+  if (counts.done) parts.push(`완료 ${counts.done}`)
   const tone = counts.input ? 'warning' : counts.done ? 'success' : counts.working ? 'accent' : 'neutral'
-  const tooltip = `Focus: ${counts.input} need you, ${counts.done} finished (not opened), ${counts.working} working`
-  return { text: parts.length ? parts.join(' ') : '0', tone, tooltip }
+  return { text: parts.length ? `Focus ● ${parts.join(' · ')}` : 'Focus', tone, tooltip }
 }
 
 const NO_REMOTE: RemoteRead = { envs: [], sources: [] }
@@ -126,6 +191,9 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       previousBusy = new Set(stored.busy ?? [])
       finished = stored.finished ?? {}
     }
+    // The snapshot of the last run, so a restarted worker has something to show until its first read.
+    const storedSnapshot = (await orca.storage.get(SNAPSHOT_KEY)) as FocusSnapshot | null
+    if (storedSnapshot && Array.isArray(storedSnapshot.environments)) snapshot ??= storedSnapshot
     const storedPins = await orca.storage.get(PINS_KEY)
     if (Array.isArray(storedPins)) pins = storedPins.filter((p): p is string => typeof p === 'string')
   }
@@ -139,7 +207,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
           remote = NO_REMOTE
           return
         }
-        remote = await deps.remote.read()
+        remote = await deps.remote.read(settings.orcaCli)
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         orca.log(`focus: paired environments not read: ${message}`)
@@ -166,7 +234,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
         ws.status?.state === 'permission' ||
         ws.status?.state === 'done'
     )
-    const agents = new Map<string, AgentRow[]>()
+    const agents = new Map<string, AgentRow[] | null>()
     await Promise.all(candidates.map(async (ws) => agents.set(ws.id, await agentsOf(orca, ws.id))))
 
     return Promise.all(
@@ -176,6 +244,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
           env: LOCAL_ENV,
           ws,
           agents: agents.get(ws.id) ?? [],
+          agentsKnown: agents.get(ws.id) != null,
           bot,
           hidden: !!ws.projectId && hidden.has(ws.projectId),
           avatar: bot && deps.avatars ? await deps.avatars.of(ws.path) : null
@@ -190,13 +259,20 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     if (!remoteRead) await readRemote()
     const settings = await readSettings(orca)
     const now = Date.now()
-    const sources = [...(await localSources()), ...remote.sources]
+    const mascots = parseMascots(settings.botMascots)
+    // A bot on this machine names its own mascot (bot.json); the others get one from the name table.
+    const sources = [...(await localSources()), ...remote.sources].map((s) =>
+      s.bot && !s.avatar ? { ...s, avatar: mascotByName(mascots, s.ws.name) } : s
+    )
     const envs: EnvMeta[] = [{ id: LOCAL_ENV, name: LOCAL_ENV, error: null }, ...remote.envs]
 
     const raw = new Map<string, LiveStatus | null>()
-    for (const source of sources) raw.set(source.ws.id, liveStatus(source.ws, source.agents))
+    for (const source of sources) raw.set(source.ws.id, liveStatus(source.ws, source.agents, source.agentsKnown))
     const unreadable = (id: string) => remote.envs.some((env) => env.error && id.startsWith(`${env.id} `))
     ;({ finished, busy: previousBusy } = advanceFinished(previousBusy, raw, finished, now, unreadable))
+    // A workspace whose terminals are all closed (the agent was left with `exit` and the terminal
+    // closed) has nothing left to look at: its finished mark goes.
+    for (const source of sources) if (source.ws.status?.terminalCount === 0) finished = acknowledge(finished, source.ws.id)
     const live = withFinished(raw, finished)
     seen = advanceSeen(previousDone, live, seen, now, settings.seenLingerMinutes)
 
@@ -208,7 +284,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       finished,
       pins,
       focused: focused ?? null,
-      options: { seenLingerMinutes: settings.seenLingerMinutes, foldDays: settings.foldDays, labels: parseEnvLabels(settings.environments) },
+      options: { seenLingerMinutes: settings.seenLingerMinutes, labels: parseEnvLabels(settings.environments), localName: LOCAL_NAME },
       now
     })
 
@@ -230,14 +306,73 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     return next
   }
 
+  /** What the status bar shows now; it is redrawn only when this changes. */
+  let lastBar = ''
+
   async function publish(next: FocusSnapshot): Promise<void> {
     const changed = JSON.stringify({ ...next, generatedAt: 0 }) !== JSON.stringify({ ...snapshot, generatedAt: 0 })
     snapshot = next
     if (!changed) return
+    void Promise.resolve(orca.storage.set(SNAPSHOT_KEY, next)).catch(() => undefined)
     orca.panels.post('focus.changed', next)
-    const bar = statusBarText(next.counts)
-    await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...bar, visible: true }).catch(() => undefined)
+    await updateJumpButtons(next)
+    const bar = statusBarText(next.counts, tooltipText(next, Date.now()))
+    const shown = JSON.stringify(bar)
+    if (shown === lastBar) return
+    lastBar = shown
+    await orca.host.call('statusBar.update', { id: STATUS_BAR_ID, ...bar, visible: true }).catch(() => {
+      lastBar = ''
+    })
   }
+
+  /** The workspaces the status bar buttons go to, most urgent first. */
+  let targets: FocusItem[] = []
+  let lastJumps = ''
+
+  async function updateJumpButtons(next: FocusSnapshot): Promise<void> {
+    targets = attentionRows(next).slice(0, JUMP_BUTTONS)
+    const shown = JSON.stringify(targets.map((t) => [t.id, t.status, t.title]))
+    if (shown === lastJumps) return
+    lastJumps = shown
+    await Promise.all(
+      Array.from({ length: JUMP_BUTTONS }, (_, n) => {
+        const t = targets[n]
+        const id = `${STATUS_BAR_ID}-${n + 1}`
+        return orca.host
+          .call('statusBar.update', t ? { id, text: jumpText(t), tone: t.status === 'input' ? 'warning' : t.status === 'done' ? 'success' : 'accent', tooltip: `${t.title} — press to go there`, visible: true } : { id, visible: false })
+          .catch(() => {
+            lastJumps = ''
+          })
+      })
+    )
+  }
+
+  /**
+   * Shows a row's workspace in this Orca window, as clicking it in the sidebar does; false when it cannot.
+   * A row of this machine, and a folder workspace of a paired server (a bot's home), go to `workspace.open`:
+   * the paired one by its own `folder:<id>`, which `workspace.list` does not list but the window opens
+   * (checked on Orca 1.4.304, host API 1.10: a home-Mac bot opened in the company window). A worktree of a
+   * paired server goes through the CLI (`worktree activate --environment`), which cannot activate folders.
+   */
+  async function openRow(env: string, id: string): Promise<boolean> {
+    finished = acknowledge(finished, id)
+    const selector = env === LOCAL_ENV ? id : selectorOf(env, id)
+    if (env === LOCAL_ENV || selector.startsWith('folder:')) await orca.host.call('workspace.open', { workspaceId: selector })
+    else if (deps.remote) await deps.remote.open(env, selector, (await readSettings(orca)).orcaCli)
+    else return false
+    soon()
+    return true
+  }
+
+  async function go(item: FocusItem): Promise<string> {
+    return (await openRow(item.env, item.id)) ? item.title : 'not available here'
+  }
+  const goCommands = Array.from({ length: JUMP_BUTTONS }, (_, n) =>
+    orca.commands.register(`focus.go${n + 1}`, async () => {
+      const item = targets[n]
+      return item ? go(item) : 'nothing to go to'
+    })
+  )
 
   /** One refresh at a time; a request during one runs once more after it. */
   function refresh(): Promise<FocusSnapshot> {
@@ -270,10 +405,11 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   }
 
   function remoteSoon(): void {
-    void readRemote().then(soon)
+    void readRemote().then(soon, (error) => orca.log(`focus: paired read failed: ${String(error)}`))
   }
 
   orca.panels.handle('focus.list', async (input) => {
+    await load()
     if (input?.refresh) await readRemote()
     if (input?.refresh || !snapshot) return refresh()
     return snapshot
@@ -292,13 +428,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
 
   orca.panels.handle('focus.open', async ({ id }) => {
     await load()
-    finished = acknowledge(finished, id)
-    const env = envOf.get(id) ?? LOCAL_ENV
-    if (env === LOCAL_ENV) await orca.host.call('workspace.open', { workspaceId: id })
-    else if (deps.remote) await deps.remote.open(env, selectorOf(env, id))
-    else return { opened: false }
-    soon()
-    return { opened: true }
+    return { opened: await openRow(envOf.get(id) ?? LOCAL_ENV, id) }
   })
   orca.panels.handle('focus.pin', async ({ id, pinned }) => {
     await load()
@@ -307,25 +437,36 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     return refresh()
   })
 
+  /** The status bar button and the `focus.show` command: bring the Focus panel back from anywhere. */
+  const showCommand = orca.commands.register('focus.show', async () => {
+    if (!deps.remote) return 'Focus panel is not available here'
+    await deps.remote.showPanel((await readSettings(orca)).orcaCli)
+    return 'Focus'
+  })
+
   const subscriptions = [
+    showCommand,
+    ...goCommands,
     orca.events.on('agent.status.changed', soon),
     orca.events.on('workspace.changed', async ({ context }) => {
-      await onFocus(context?.workspaceId ?? null)
+      try {
+        await onFocus(context?.workspaceId ?? null)
+      } catch (error) {
+        orca.log(`focus: workspace change not handled: ${String(error)}`)
+      }
       soon()
     }),
     orca.events.on('workspace.created', soon),
     orca.events.on('workspace.removed', soon),
     orca.settings.onDidChange(remoteSoon)
   ]
-  const poll = setInterval(soon, POLL_MS)
-  const remotePoll = setInterval(remoteSoon, REMOTE_POLL_MS)
+  const heartbeat = setInterval(remoteSoon, HEARTBEAT_MS)
   soon()
   remoteSoon()
 
   return {
     dispose() {
-      clearInterval(poll)
-      clearInterval(remotePoll)
+      clearInterval(heartbeat)
       if (timer) clearTimeout(timer)
       for (const s of subscriptions) s.dispose()
     }

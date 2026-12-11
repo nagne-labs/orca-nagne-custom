@@ -1,7 +1,7 @@
 import { assert, describe, test } from 'orca/testing'
 import { psResult } from './fixtures'
 import { liveStatus, summaryOf } from './model'
-import { remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
+import { createCliRemote, PANEL_PLUGIN, remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
 
 describe('reading a paired environment', () => {
   const sources = sourcesFromPs('e-work', psResult)
@@ -62,8 +62,30 @@ describe('finding the Orca CLI', () => {
     )
   })
 
-  test('elsewhere it is `orca` on PATH', () => {
-    assert.equal(resolveCli('C:\\Program Files\\Orca\\Orca.exe', 'win32'), 'orca')
+  test('on Windows it is orca.exe in resources\\bin next to Orca.exe', () => {
+    assert.equal(
+      resolveCli('C:\\Users\\me\\AppData\\Local\\Programs\\orca\\Orca.exe', 'win32'),
+      'C:\\Users\\me\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+    )
+    assert.equal(resolveCli('C:/Program Files/Orca/Orca.exe', 'win32'), 'C:/Program Files/Orca\\resources\\bin\\orca.exe')
+  })
+
+  test('elsewhere, or when the runtime is not an .exe, it is `orca` on PATH', () => {
+    assert.equal(resolveCli('C:\\tools\\node', 'win32'), 'orca')
     assert.equal(resolveCli('/usr/bin/node', 'darwin'), 'orca')
+    assert.equal(resolveCli('/usr/bin/node', 'linux'), 'orca')
+  })
+})
+
+describe('showing the panel', () => {
+  test('goes through `orca plugin open <key> --panel focus`, which opens it without toggling', async () => {
+    const calls: string[][] = []
+    const remote = createCliRemote('orca', async (_cli, args) => {
+      calls.push(args)
+      return {}
+    })
+    await remote.showPanel()
+    assert.deepEqual(calls, [['plugin', 'open', PANEL_PLUGIN, '--panel', 'focus']])
+    assert.equal(PANEL_PLUGIN, 'local.nagne-custom')
   })
 })

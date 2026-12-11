@@ -9,7 +9,10 @@ import {
   isBotWorkspace,
   liveStatus,
   LOCAL_ENV,
+  localName,
   parseEnvLabels,
+  repeatsName,
+  setEnvLabel,
   summaryOf,
   titleOf,
   withFinished,
@@ -157,7 +160,12 @@ describe('names', () => {
     assert.equal(envName({ id: 'e-1', name: 'orca-Work' }, labels), '🏢 회사')
     assert.equal(envName({ id: 'e-9', name: 'orca-Laptop' }, labels), '💻 맥북')
     assert.equal(envName({ id: 'e-2', name: 'orca-Other' }, labels), 'orca-Other')
-    assert.equal(envName({ id: LOCAL_ENV, name: LOCAL_ENV }, []), 'This Mac')
+    assert.equal(envName({ id: LOCAL_ENV, name: LOCAL_ENV }, [], localName('darwin')), 'This Mac')
+    assert.equal(envName({ id: LOCAL_ENV, name: LOCAL_ENV }, []), 'This computer')
+    assert.equal(localName('win32', ' BOB-PC '), 'This PC (BOB-PC)')
+    assert.equal(localName('win32'), 'This PC')
+    assert.equal(localName('darwin', 'mini'), 'This Mac (mini)')
+    assert.equal(localName('linux', 'box'), 'This computer (box)')
   })
 
   test('a row is titled project and workspace, without saying the same thing twice', () => {
@@ -177,11 +185,11 @@ describe('sections', () => {
   /** A workspace last active `daysAgo` days before NOW. */
   function src(id: string, state: NonNullable<WorkspaceRow['status']>['state'], extra: Partial<Source> & { daysAgo?: number; unread?: boolean; project?: string } = {}): Source {
     const { daysAgo = 1, unread = false, project = 'proj', ...rest } = extra
-    const row = ws(id, state, unread, { project, status: { state, unread, terminalCount: 0, lastActivityAt: NOW - daysAgo * DAY } })
+    const row = ws(id, state, unread, { project, status: { state, unread, terminalCount: 1, lastActivityAt: NOW - daysAgo * DAY } })
     return { env: LOCAL_ENV, ws: row, agents: [], bot: false, ...rest }
   }
 
-  function build(sources: Source[], extra: { envs?: EnvMeta[]; pins?: string[]; foldDays?: number; labels?: string; seen?: Record<string, number> } = {}) {
+  function build(sources: Source[], extra: { envs?: EnvMeta[]; pins?: string[]; labels?: string; seen?: Record<string, number> } = {}) {
     const live = new Map<string, LiveStatus | null>(sources.map((s) => [s.ws.id, liveStatus(s.ws, s.agents)]))
     return buildSnapshot({
       envs: extra.envs ?? [local],
@@ -189,24 +197,23 @@ describe('sections', () => {
       live,
       seen: extra.seen ?? {},
       pins: extra.pins ?? [],
-      options: { seenLingerMinutes: 0, foldDays: extra.foldDays ?? 3, labels: parseEnvLabels(extra.labels ?? '') },
+      options: { seenLingerMinutes: 0, labels: parseEnvLabels(extra.labels ?? ''), localName: 'This PC (BOB)' },
       now: NOW
     })
   }
   const ids = (items: { id: string }[]) => items.map((i) => i.id)
 
-  test('live rows are listed, quiet rows under 3 days are listed after them, and 3 days or older fold', () => {
-    const [section] = build([src('run', 'working'), src('nap', 'inactive', { daysAgo: 2 }), src('shell', 'active', { daysAgo: 3 }), src('old', 'inactive', { daysAgo: 8 })]).environments
+  test('only live rows are listed; every quiet one, a shell left open and a recent active included, goes straight to the fold', () => {
+    const recentShell = src('qwen', 'active', { daysAgo: 0 })
+    const [section] = build([src('run', 'working'), src('nap', 'inactive', { daysAgo: 0 }), recentShell, src('old', 'inactive', { daysAgo: 8 })]).environments
     assert.deepEqual(ids(section!.active), ['run'])
-    assert.deepEqual(ids(section!.recent), ['nap'])
-    assert.deepEqual(ids(section!.older), ['shell', 'old'])
+    assert.deepEqual(ids(section!.older).sort(), ['nap', 'old', 'qwen'])
     assert.equal(section!.olderHidden, 0)
   })
 
-  test('a fold age of 0 days folds every quiet row, up to the row cap', () => {
+  test('the fold lists quiet rows up to the row cap and counts the rest', () => {
     const many = Array.from({ length: IDLE_ROW_CAP + 4 }, (_, i) => src(`q${i}`, 'inactive', { daysAgo: i }))
-    const [section] = build(many, { foldDays: 0 }).environments
-    assert.deepEqual(section!.recent, [])
+    const [section] = build(many).environments
     assert.equal(section!.older.length, IDLE_ROW_CAP)
     assert.equal(section!.older[0]!.id, 'q0')
     assert.equal(section!.olderHidden, 4)
@@ -217,7 +224,7 @@ describe('sections', () => {
     const [section] = snap.environments
     assert.deepEqual(section!.pinned.map((i) => [i.id, i.status, i.pinned]), [['busyfav', 'input', true], ['fav', 'idle', true]])
     assert.deepEqual(ids(section!.active), ['run'])
-    assert.deepEqual([section!.recent, section!.older], [[], []])
+    assert.deepEqual(section!.older, [])
     assert.equal(snap.counts.input, 1)
   })
 
@@ -234,13 +241,13 @@ describe('sections', () => {
   test('a row you opened lingers as seen instead of folding', () => {
     const [section] = build([src('a', 'inactive')], { seen: { a: NOW } }).environments
     assert.deepEqual(section!.active.map((i) => [i.id, i.status]), [['a', 'seen']])
-    assert.deepEqual(section!.recent, [])
+    assert.deepEqual(section!.older, [])
   })
 
   test('a hidden project drops its quiet rows but still shows live ones', () => {
     const [section] = build([src('quiet', 'inactive', { hidden: true }), src('busy', 'working', { hidden: true })]).environments
     assert.deepEqual(ids(section!.active), ['busy'])
-    assert.deepEqual([section!.recent, section!.older], [[], []])
+    assert.deepEqual(section!.older, [])
   })
 
   test('each environment gets its own section, in the order the names are written', () => {
@@ -249,7 +256,7 @@ describe('sections', () => {
       labels: 'orca-Work = 🏢 회사\nlocal = 🏠 집'
     })
     assert.deepEqual(
-      snap.environments.map((s) => [s.name, s.here, ids(s.active), ids(s.recent)]),
+      snap.environments.map((s) => [s.name, s.here, ids(s.active), ids(s.older)]),
       [
         ['🏢 회사', false, ['office'], []],
         ['🏠 집', true, ['home'], []],
@@ -260,14 +267,14 @@ describe('sections', () => {
 
   test('without names, this machine comes first and the rest follow by name', () => {
     const snap = build([], { envs: [work, laptop, local] })
-    assert.deepEqual(snap.environments.map((s) => s.name), ['This Mac', 'orca-Laptop', 'orca-Work'])
+    assert.deepEqual(snap.environments.map((s) => s.name), ['This PC (BOB)', 'orca-Laptop', 'orca-Work'])
   })
 
   test('an environment that could not be read keeps its section and says why', () => {
     const snap = build([src('home', 'working')], { envs: [local, { ...work, error: 'timed out' }] })
     const section = snap.environments[1]!
     assert.equal(section.error, 'timed out')
-    assert.deepEqual([section.active, section.recent, section.older], [[], [], []])
+    assert.deepEqual([section.active, section.older], [[], []])
   })
 
   test('bots stay out of the environments: pinned ones are listed, the rest fold', () => {
@@ -287,5 +294,71 @@ describe('sections', () => {
     const snap = build([src('main', 'working', { project: 'pixel-game' }), src('비서', 'working', { bot: true })])
     assert.equal(snap.environments[0]!.active[0]!.title, 'pixel-game · main')
     assert.equal(snap.bots.folded[0]!.title, '비서')
+  })
+})
+
+describe('writing an environment name', () => {
+  test('adds a line, replaces it in place, and removes it when empty', () => {
+    assert.equal(setEnvLabel('', ['local'], '🏢 회사'), 'local = 🏢 회사')
+    assert.equal(setEnvLabel('# c\nlocal = a\ne-1 = b', ['local'], 'x'), '# c\nlocal = x\ne-1 = b')
+    assert.equal(setEnvLabel('local = a\ne-1 = b', ['local'], '  '), 'e-1 = b')
+    assert.equal(setEnvLabel('local = a', ['e-1'], 'b'), 'local = a\ne-1 = b')
+  })
+
+  test('a line keyed by the Orca name is replaced by one keyed by the id, whatever the case', () => {
+    assert.equal(setEnvLabel('local = a\norca-Work = old', ['e-1', 'ORCA-work'], 'new'), 'local = a\ne-1 = new')
+    assert.equal(setEnvLabel('E-1 = old\nOrca-Work = older', ['e-1', 'orca-work'], 'new'), 'e-1 = new')
+  })
+
+  test('what it writes reads back through parseEnvLabels', () => {
+    const text = setEnvLabel(setEnvLabel('', ['local'], '🏢 회사'), ['e-1'], '🏠 집')
+    assert.deepEqual(parseEnvLabels(text), [{ key: 'local', label: '🏢 회사' }, { key: 'e-1', label: '🏠 집' }])
+  })
+})
+
+test('a snapshot survives JSON unchanged: no undefined values for Orca to refuse', () => {
+  const snap = buildSnapshot({
+    envs: [{ id: LOCAL_ENV, name: LOCAL_ENV, error: null }, { id: 'e-1', name: 'orca-Work', error: null }],
+    sources: [],
+    live: new Map(),
+    seen: {},
+    pins: [],
+    options: { seenLingerMinutes: 0, labels: [], localName: 'This PC' },
+    now: 1
+  } as never)
+  assert.deepEqual(JSON.parse(JSON.stringify(snap)), snap)
+})
+
+describe('a line under a row that repeats its name', () => {
+  test('is the same name apart from emoji, case and punctuation', () => {
+    assert.equal(repeatsName('Bob-bot', '👑 Bob-bot'), true)
+    assert.equal(repeatsName('👑 Bob-bot', 'bob bot'), true)
+    assert.equal(repeatsName('비서 메일 정리', '비서'), true)
+    assert.equal(repeatsName('Fix the login bug', 'api · Fix login', 'api'), false)
+    assert.equal(repeatsName(null, 'x'), false)
+    assert.equal(repeatsName('👑', '👑 Bob-bot'), false)
+  })
+})
+
+describe('a state Orca forgot to clear', () => {
+  const working = (terminalCount: number, unread = false) => ws('w', 'working', unread, { status: { state: 'working', unread, terminalCount, lastActivityAt: 1000 } })
+  const agent = (state: AgentRow['state']): AgentRow => ({ terminalId: 't', title: null, agent: 'claude', state, stateStartedAt: 1, task: null })
+
+  test('no live terminal: not working, done only when unread', () => {
+    assert.equal(liveStatus(working(0), [agent('working')], true), null)
+    assert.equal(liveStatus(working(0, true), [], true), 'done')
+  })
+
+  test('an answered agent list without a live agent: not working; a failed read does not decide', () => {
+    assert.equal(liveStatus(working(1), [], true), null)
+    assert.equal(liveStatus(working(1), [agent('done')], true), null)
+    assert.equal(liveStatus(working(1), [], false), 'working')
+    assert.equal(liveStatus(working(1), [agent('working')], true), 'working')
+    assert.equal(liveStatus(working(1), [agent('waiting')], true), 'input')
+  })
+
+  test('a waiting prompt of a closed terminal does not need you', () => {
+    const permission = ws('p', 'permission', false, { status: { state: 'permission', unread: false, terminalCount: 0, lastActivityAt: 1 } })
+    assert.equal(liveStatus(permission, [], true), null)
   })
 })

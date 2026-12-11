@@ -1,0 +1,497 @@
+# Changelog
+
+Focus panel plugin (`local.nagne-custom`). Newest first.
+
+## 0.7.5
+
+### Fixed: a bot row of another computer opens that bot in this window again
+
+- Symptom (owner, after installing 0.7.4 on the company PC): "우측 포커스 플러그인 봇 누르면 이동 안하네?" Pressing a
+  home-Mac bot row (👑 Bob-bot, 비서, 감사봇, 유튜브봇, 야귀봇, X봇) in the company window should switch that window
+  to the bot, as the sidebar does.
+- Investigated on the company PC (Orca 1.4.304, host API 1.10) with a throwaway development plugin:
+  `workspace.list` still returns only this PC's rows (13, all `hostId: local`, no `runtime:` row; Orca's handler
+  asks only the local runtime for `worktree.list`, `repo.list` and `folderWorkspace.list`). But `workspace.open`
+  with a home-Mac bot's own `folder:<id>` (the id `orca worktree ps --environment` gives) answered
+  `{ opened: true }`, and the company window really went to 비서 and back to Bob-bot (window captures). Orca hands a
+  `folder:` id straight to the window (`open-folder-workspace`), which knows the paired server's folders. 0.7.3's
+  "workspace.open cannot open a paired server's bot folder" was never tried and was wrong.
+- Fix: `openRow()` in `src/focus/worker.ts` (used by the panel's `focus.open` and the status bar buttons) opens a
+  paired server's folder workspace with `workspace.open` and the `folder:<id>` part of the row id; a paired
+  worktree still goes through `orca worktree activate --environment`, and this PC's rows as before.
+  `FocusItem.openable` and the unpressable row of 0.7.4 are removed (`src/focus/model.ts`, `src/focus/panel.tsx`),
+  so bot rows are pressable again, in the fold too, and can get a status bar button. No note is shown.
+- Tests: `worker.test.ts` (a paired bot opens with `workspace.open` and its folder id, no CLI call; a paired
+  worktree still uses the CLI; a paired bot gets a status bar button that opens it), `panel.test.tsx` (a paired
+  bot row is a button and sends `focus.open`). All three fail on 0.7.4.
+
+### Changed: the rename pencil is smaller
+
+- Owner: "연필 아이콘 크기 50%로 수정".
+- The pencil next to each section name was `IconButton size="sm"`: a 16 px icon in a 32 px button. Orca's
+  IconButton sizes are only `xs`, `sm` and `md` (`xs` = 12 px icon in 24 px, `sm` = 16 in 32, `md` = 16 in 36, from
+  Orca 1.4.304's button styles), so exactly half (8 px in 16) is not available; it is now `xs`, the smallest,
+  75% of before. The save and cancel buttons while renaming are unchanged.
+
+## 0.7.4
+
+### Changed: rows of another computer's folders are not pressable, and say nothing
+
+- Symptom (owner): pressing a bot row showed "🏠 집의 Orca에서 👑 Bob-bot Home 채팅을 열었습니다. 이 화면에 보이지
+  않으면 사이드바의 봇 폴더에서 열어 주세요", and the owner said "이거 안 보였으면 좋겠다". The company window did not
+  change to that bot.
+- Cause: 0.7.3 `openRemoteBot()` ran `orca bot chats open --focus`, which opens and activates the chat in the
+  **home Mac's** window, with no effect here and a visible side effect over there; 0.7.2's note was the same dead end.
+- Fix: both messages and `openBot()` are removed (`src/focus/worker.ts`, `src/focus/remote.ts`, the `hint` of
+  `focus.open` in `src/protocol.ts`, the note in `src/focus/panel.tsx`). `FocusItem.openable` (set in `toItem()`
+  in `src/focus/model.ts`) is false for a folder workspace of a paired server (bot homes, `folder:` ids); `StarRow()`
+  draws such a row as a plain line (title, status, age and the star as before) without the pressable list item, so no
+  pointer or press effect; `focus.open` does nothing for it. Ordinary workspaces of a paired server and everything
+  on this PC open as before.
+- Status bar buttons: a button cannot be made unpressable after the manifest, so rows that cannot be opened get
+  no button of their own (`updateJumpButtons()`); the tooltip still lists them.
+- Tests: `worker.test.ts` (no CLI call, nothing opened, the ordinary row still opens; buttons skip the row, fails
+  without the filter), `panel.test.tsx` (the row keeps its text but has no button).
+
+## 0.7.3
+
+### Changed: a bot row of a paired server opens the bot's Home chat
+
+- Symptom (owner, after the 0.7.2 note "이 항목은 🏠 집의 Orca 사이드바에서 열어 주세요"): "Bot 메인으로는 갈 수 있어야
+  하는데." Pressing a home-Mac bot (👑 Bob-bot, 비서, 감사봇, 유튜브봇, 야귀봇, X봇) should at least go to the
+  bot's main (Home) chat.
+- Investigated: the plugin API `workspace.list` returns only this Orca's own rows (logged on the company PC:
+  13 rows, all `local`), so `workspace.open` cannot open a paired server's bot folder, which the sidebar of
+  this window can. The CLI can list a paired server's bot chats (`orca bot chats --bot <name> --environment <id>`
+  works from this PC, and the Home chat is the one titled `Home`) and `orca bot chats open <id> --bot <name>
+  --environment <id> --focus` answered `ok` for a test chat (without `--focus`: `focused:false`).
+- Fix: `openBot()` in `src/focus/remote.ts` runs those two commands; `openRemoteBot()` in `src/focus/worker.ts`
+  uses it for a bot row of a paired server, in the panel (`focus.open`) and for the status bar buttons, and the
+  panel shows "<기기 이름>의 Orca에서 <봇> Home 채팅을 열었습니다. 이 화면에 보이지 않으면 사이드바의 봇 폴더에서 열어
+  주세요". The 0.7.2 note is now only for a folder workspace that is not a bot with a Home chat. Tests:
+  `remote.test.ts` (commands), `worker.test.ts` (bot row, folder row).
+- Limit, not verified: the CLI documents `--focus` as making the chat "the active tab in the host's Orca
+  window", the host being the paired computer (the home Mac), so the chat is opened and activated there; I could
+  not check from here whether this window follows it (that needs the owner's window), which is why the message
+  says "if it is not shown here, open it from the sidebar's bot folder". Run with `--focus` only after the
+  test above; I did not run `--focus` against the home Mac.
+
+## 0.7.2
+
+### Fixed: pressing a bot folder of a paired server gave an error
+
+- Symptom (owner pasted it): "Activating a folder workspace from the CLI is not supported yet. Open it
+  from the Orca sidebar, or inspect it with orca worktree show --worktree
+  folder:5536a70f-43c8-4bac-b30b-0d491a88f808 --json." The folder is the home Mac's bot folder
+  (👑 Bob-bot); pressing a bot row or a row under a bot folder on a paired server showed this as a red error.
+- Cause: the `focus.open` handler in `src/focus/worker.ts` ran `orca worktree activate --environment <id>`
+  for every row of a paired server (`remote.open()` in `src/focus/remote.ts`), and Orca's CLI refuses a
+  `folder:` workspace.
+- Fix: `folderHint()` in `worker.ts` recognizes a paired server's `folder:` row (the selector Orca gives
+  it) and `focus.open` and the status bar buttons (`go()`) no longer call the CLI for it; they answer
+  `{ opened: false, hint }` with `이 항목은 <기기 이름>의 Orca 사이드바에서 열어 주세요`, which `open()` in
+  `src/focus/panel.tsx` shows as a note (`notice`), not an error. Folder workspaces of this PC still open
+  through `workspace.open`. Ordinary (worktree) rows of a paired server still open through the CLI as before
+  (tests: opens `worktree activate`, a folder does not).
+- Other ways to open it, investigated: the CLI has no way to open a folder workspace of another
+  computer (the message above says so); the plugin API `workspace.open` takes an id of this Orca's own
+  list, and `workspace.list` returns no row of a paired server on Orca 1.4.304 (its docs say it lists every host,
+  which it does not do here), so there is nothing to pass it. A same-project row on this PC could not be
+  matched reliably, so it is not tried.
+- Tests: `worker.test.ts` (folder row: no CLI call, hint; status bar button: hint), `panel.test.tsx` (the note is
+  shown, not an error).
+
+## 0.7.1
+
+(The owner asked for "0.6.3"; that number is taken, so this is 0.7.1.)
+
+### Changed: only live work is on top; everything else folds at once
+
+- Symptom (owner): "Srv2 qwen mt…가 여전히 보인다." The workspace had no agent and only an empty PowerShell
+  prompt (`orca worktree ps`: active, `live:1 pty:yes`, no agent), so it stayed in the list as
+  "recent activity". Expected rule: "에이전트가 일하는 중·기다림·끝났는데 안 본 것만 위에 보이고, 에이전트가 끝나
+  닫혔거나 셸만 남은 워크스페이스는 바로 접힘으로 내려간다. '최근 활동 몇 분 전'만으로 위에 두지 않는다."
+- Cause: `buildSnapshot()` in `src/focus/model.ts` kept quiet rows newer than `foldDays` (3 days) in a
+  `recent` list under the live rows, so any workspace touched lately stayed on top.
+- Fix: `recent` and the `foldDays` setting are gone. A row is on top only when its status is working,
+  waiting, finished-not-opened (or seen, lingering) or it is starred; every other row is in the
+  `Quiet N` fold (`EnvSection.older`, `labels.older()` in `src/focus/panel.tsx`). Tests: `model.test.ts`
+  (a recent `active` shell and a fresh `inactive` go to the fold), `panel.test.tsx`.
+- Checked on the real workspace: after the install `server-task · Srv2 qwen mtp speculative` is in the fold,
+  not under the live rows (screenshot below).
+
+### Fixed: the refresh button did not show it was reading
+
+- Symptom (owner): "새로고침 버튼을 누르면 읽는 동안 돌아야 하는데 가만히 있다."
+- Fix: `panel.tsx` `refreshing` atom, set in `load()` for the whole read (a paired server read can take
+  seconds); the refresh button is Orca's `Spinner` while it runs and comes back after. Test:
+  `panel.test.tsx` (spinner during a slow read, button back after).
+
+### Changed: no 15-second polling
+
+- Request (owner): manage the state without checking every 15 seconds.
+- Finding: this machine's events are `agent.status.changed`, `workspace.changed`, `workspace.created`,
+  `workspace.removed`. I logged them while creating and closing a terminal in a workspace
+  (`orca terminal create --command 'sleep 6; exit'`): only another workspace's agent event arrived, so
+  closing a terminal sends no event, and `liveTerminalCount` does change. A paired server's events never
+  reach a plugin.
+- Fix (`src/focus/worker.ts`): the 15 s timer (`POLL_MS`) is gone. Orca's events refresh this machine
+  (debounced 300 ms). The only timer is `HEARTBEAT_MS` = 60 s: it reads the paired servers through the
+  CLI and refreshes this machine at the same time (that is what catches a closed terminal). The panel
+  opening, `Refresh`, and a changed setting also read at once. The one snapshot is kept in plugin storage
+  (`focus.snapshot`) after every change and loaded again when the worker restarts, and the panel, the
+  status bar text, its tooltip and its buttons are all built from it.
+
+### Investigated: a file shared between devices
+
+- Possible with Orca's official means: no. Plugin storage (`storage:own`) is private to one host; there is
+  no CLI or API to read another host's plugin storage; a plugin cannot read Orca's internal files and I did
+  not use any. `orca plugin list|logs --environment <id>` works against a paired server but shows only
+  status and log lines. A folder synced by a third-party service would work but is outside Orca.
+- Closest official option, not built: `orca plugin dev request --environment <id> <plugin> <handler>` calls
+  a handler of a development-loaded plugin on the other computer, so each computer could run this plugin as
+  a development plugin with a `snapshot` handler that returns its own event-driven state (and its own
+  `bot.json` pictures), and the other computer would ask for it. It needs the plugin loaded in dev mode
+  on every computer (the home Mac runs 0.3.0 today) and replaces the CLI `worktree ps` read; say if you want it.
+- Not changed: the paired servers are still read with `orca worktree ps --environment`.
+
+## 0.7.0
+
+### New: status bar buttons that go straight to a workspace
+
+- Question (owner): "하단 작업중의 task로 바로 갈 수는 없네?" Until now the bottom button only brought the
+  panel back (`focus.show`); going to a task took a second press in the panel.
+- Orca's status bar items have no menu or sub-items, so a list under one button is not possible. The
+  official way is more items: `orca-plugin.json` declares three extra items (`focus-1` to `focus-3`)
+  and the commands `focus.go1` to `focus.go3`. `updateJumpButtons()` in `src/focus/worker.ts` fills them
+  with the most urgent rows in the tooltip's order (waiting, finished and not opened, working) as
+  `● server-task` (`!` waiting, `✓` finished, `●` working; name cut to 14 letters, full title in the
+  tooltip) and hides the unused ones with `statusBar.update visible:false`; pressing one runs
+  `go()`: `workspace.open` here, or the Orca CLI `worktree activate` for a paired server's workspace
+  (same path as a row in the panel), and counts as opening it.
+- Known limits: three buttons at most; the buttons change as rows come and go, so the one under
+  your mouse can change; they sit on the right of the bar. Not pressed for real here (needs the owner's
+  window). The manifest now has more items and commands, so Orca asks for a new approval; the access is
+  unchanged.
+- Tests: `worker.test.ts` (buttons shown, hidden, `focus.go1` opens the workspace, `focus.go2` with
+  nothing to go to).
+
+## 0.6.3
+
+### Fixed: two jobs under one project showed as one
+
+- Symptom (owner): "같은 프로젝트 아래 두 개의 job 이 돌고 있어도 표현이 안되네."
+- Cause: a row is one workspace, and `summaryOf()` in `src/focus/model.ts` keeps only the first agent of
+  it (most urgent, then newest). Two agents working in one workspace showed one spinner, one summary line and
+  counted once; the second job was invisible. (Two workspaces of one project were already two rows, titled
+  `project · workspace`.)
+- Fix: `jobsOf()` lists every working, blocked or waiting agent of the workspace in `FocusItem.jobs`
+  (`toItem()`); `Line()` in `src/focus/panel.tsx` shows one line per job (three at most, then `+N`) and
+  `×N` before the age; the status bar tooltip adds `(N개)` to such a row (`tooltipText()`). The counts
+  (`작업 N`) still count workspaces, not jobs. Tests: `worker.test.ts`, `panel.test.tsx`.
+- Known limit: Orca reports one `state` per agent, so a row with one waiting and one working job is
+  `기다림` for the whole row; each job line is marked `!` or `●`.
+
+## 0.6.2
+
+### Fixed: a closed terminal or an exited agent stays alive in the list
+
+- Symptom (owner): "'server-task / Srv2 qwen mt…' 줄이 있는데, 오너가 그 터미널에 가서 exit로 닫아도 계속 살아
+  있는 것(작업 중이나 끝남 상태)으로 남는다."
+- What was checked: the row is a workspace of this PC. `liveStatus()` in `src/focus/model.ts` took
+  Orca's own `working` / `permission` state at its word, and the finished mark made in
+  `advanceFinished()` stayed until the workspace was opened, whether or not any terminal was left. Orca
+  does not always clear its state when an agent is left with `exit` or its terminal is closed, so the
+  plugin showed it as working or finished for good. Not reproduced with a real agent: the
+  `qwen` workspace read `active` with no agent when I looked, and a test terminal closed with `exit` took
+  `liveTerminalCount` from 2 back to 1 at once, so the count can be trusted.
+- Fix: `liveStatus(ws, agents, agentsKnown)` no longer counts Orca's `working`/`permission` (or agent
+  rows) when the workspace has no live terminal (`status.terminalCount === 0`), or when Orca answered
+  `agents.list` and no agent is working, blocked or waiting (a failed read, `agentsOf()` now returns
+  null, does not decide). `src/focus/worker.ts` drops a finished mark when the workspace has no
+  terminal left; the 15-second refresh applies the same rules even without an event. Tests:
+  `model.test.ts` (stale states), `worker.test.ts` (closed terminal, exited agent, finished mark).
+- Unchanged on purpose: a workspace you are looking at when its agent stops still shows done until you
+  leave it (0.5.x behavior).
+
+### Not possible: full name on hover for a shortened row
+
+- Orca's panel components have a tooltip only on `Button` and `IconButton`. A `Button` cannot hold the
+  row's layout (Orca refused the panel with "패널이 Orca에서 표시할 수 없는 레이아웃을 보냈습니다" when I tried a
+  `Button` around the row and around the title inside it), and `Text`, `ListItem` and `Image` have no
+  tooltip or title. So a shortened name cannot show its full text on hover. The full list with names is in the
+  status bar tooltip; widening the sidebar shows more of a name.
+
+### Changed: status bar tooltip includes working rows
+
+- Symptom (owner): "작업 중인 워크스페이스도 확인해야 할 항목이다."
+- `tooltipText()` in `src/focus/worker.ts`: order waiting, finished-not-opened, working; each
+  `• environment · name · age` (working: time since it started); at most 12 lines, then `• 외 N개`;
+  `확인할 것 없음` when empty. Tests: `worker.test.ts`.
+
+## 0.6.1
+
+### Fixed: bot pictures missing for every bot
+
+- Symptom (owner): "Focus 패널의 모든 봇(이 PC·집 맥·노트북 봇 전부)에서 대표 이미지가 안 보인다."
+- Cause: the six bots all live on the home Mac. `createAvatars().of()` in `src/focus/avatar.ts` read
+  `bot.json` only from this machine's disk, so a paired server's bot never got a picture
+  (`orca worktree ps` and `orca bot list` return no avatar for a paired server). The pictures
+  themselves came from `scripts/mascots.mjs`, which used macOS `sips` and `/Applications`, and had
+  never been run on this PC, so `assets/mascots/` did not exist here at all.
+- Fix: the 20 mascots are committed as `assets/mascots/<code>.webp`, copied unchanged from
+  stablyai/orca `src/shared/bot-mascots` (MIT, Copyright (c) 2026 Lovecast Inc., see
+  `assets/mascots/LICENSE`; panels accept the webp directly, so no conversion), `scripts/mascots.mjs`
+  and the gitignore line are gone. New setting `Bot mascots` (`botMascots`): one `bot name = code`
+  per line, default `👑 Bob-bot = H1`, `감사봇 = N1`, `유튜브봇 = L2`, `야귀봇 = K2`, `비서 = P3`, `X봇 = H1`.
+  `parseMascots()` / `mascotByName()` in `avatar.ts` match a name apart from emoji, case and
+  punctuation; the worker (`src/focus/worker.ts`) gives a bot without a `bot.json` picture the table's
+  mascot; a bot with neither shows its initial (`initialOf()` in `panel.tsx`). Test: `avatar.test.ts`,
+  `panel.test.tsx`. Checked on this PC: the Bob-bot row of the home Mac shows its H1 mascot. The
+  other five use the same path (covered by tests); open the bot fold to see them.
+- Known limit: the table must be kept by hand when a bot is added or its mascot changes; Orca does not
+  hand a paired server's bot picture to another computer.
+
+### Fixed by this release: my own import mistake
+
+- While adding the initial letter, `panel.tsx` imported a helper from `avatar.ts`, which imports a Node
+  module; the panel runs in a browser frame, so it failed to load (`Failed to fetch dynamically imported module`). The
+  helper (`plainName`) now lives in `model.ts`, and `frame-imports.test.ts` fails when the panel reaches a
+  `node:` import, directly or through another file (checked by adding the bad import back).
+
+### Changed: status bar tooltip
+
+- Symptom (owner): hovering the bottom button showed no list of what to check.
+- Findings: Orca does show an item's tooltip (a Radix tooltip whose text is the `tooltip` field plus the command's
+  name, read from the Orca 1.4.304 renderer) and `statusBar.update` was sending ours, but the 0.6.0 text
+  was a header plus every working row, and its line breaks may be shown as spaces. Whether Orca
+  keeps the line breaks could not be seen without hovering (that needs the owner's window).
+- Fix: `tooltipText()` in `src/focus/worker.ts`: waiting rows first, then finished ones not opened yet,
+  one `• environment · name · age` line each (at most 10, then `• +N`), then `작업 중 N`; `확인할 것
+  없음` when there is nothing. The leading `•` keeps the entries apart even if the lines run together.
+  `ago()` gives `방금/분/시간/일`. Tests: `worker.test.ts`.
+
+### Changed: star and age on the name's line
+
+- Symptom (owner): name, age and star should be on one line.
+- Finding: they were already one row at 416 px and at 260 px (long names end with `…`, age and star stay at the right),
+  but the small star sat a few pixels above the first line. `StarRow()` in `panel.tsx` now pads the
+  star (`Box paddingY="xs"`) so it lines up with the name. Checked at 260 px and at the normal width;
+  narrower than that, or a bot row with a picture, was checked only at the normal width.
+
+## 0.6.0
+
+### New: status bar button and `Focus: show the panel` command
+
+- Symptom/reason: the owner wanted to see the state at the bottom of Orca and get back to Focus
+  from anywhere. The old status bar item showed bare symbols (`2…`) and pressing it did nothing.
+- `src/focus/worker.ts` `statusBarText()`: `Focus ● 작업 N · 기다림 M · 완료 K` (only the non-zero
+  parts; `Focus` alone when all are 0), totals over every environment (this PC and paired servers).
+  `publish()` redraws it only when the text or tone changes (`lastBar`), not on every refresh.
+- `orca-plugin.json`: new command `focus.show` (`Focus: show the panel`, in the command palette)
+  and the status bar item's `command` is `focus.show`, so pressing it runs it.
+- `src/focus/worker.ts` registers `focus.show` (`orca.commands.register`); `src/focus/remote.ts`
+  `showPanel()` runs `orca plugin open local.nagne-custom --panel focus` through the same Orca CLI
+  (and `Orca CLI path` setting) as the paired reads. That command shows the panel in the right
+  sidebar and does nothing if it is already open, so unlike `sidebar.right.toggle` it never closes
+  it. `createCliRemote(cli, run)` takes the runner so tests can check the call.
+- Shortcut: the command is registered with no key. See the plugin README for the line to add.
+- Tests: status bar text and redraw-only-on-change, `focus.show` passes the CLI path, `showPanel`
+  builds `plugin open <key> --panel focus`.
+- Approval: the new command needs a new approval fingerprint; the granted access is unchanged.
+
+### Fixed: a bot's name shown twice
+
+- Symptom (owner): "봇 줄에서 이름 아래에 같은 이름을 다시 보여 주지 않는다."
+- Cause: a bot's agent chat is usually named after the bot, so `Line()` in `src/focus/panel.tsx`
+  printed that chat title as a second line under the bot's name.
+- Fix: `repeatsName()` in `src/focus/model.ts` (letters and digits only, emoji and case ignored);
+  `Line()` drops the second line for a bot when it repeats the row's name or title. Other rows keep
+  their summary. Tests: `model.test.ts`, `panel.test.tsx`.
+
+### Changed: smaller star beside the age
+
+- Symptom (owner): the star is too big and sits mid-row; it should be about 70% of the size and on
+  the time's line.
+- `src/focus/panel.tsx` `StarRow()`: the star `IconButton` is `size="xs"` (Orca's smallest size;
+  panels have no pixel size) and the kept-row `⭐` is `Text size="xs"`; the row is top-aligned
+  (`Row align="start"`) so the star sits on the first line, next to the age. Test: stars are `xs`.
+  Before and after screenshots: `focus-spin/v050d.png` and `focus-spin/v060.png`.
+
+### Changed: the fold header is small text
+
+- Symptom (owner): the folded-group header `비활성 3일+ N` is too big; it should be about half.
+- Orca's `Collapsible` title has one fixed size, so `Environment()` in `src/focus/panel.tsx` now draws the
+  header as a pressable `ListItem` holding `Text size="xs" muted` (`▸`/`▾` shows open or closed), and the rows
+  open and close under it; the open state is the same `older` view state as before. `xs` is the smallest
+  text size panels have, so about half of the old size cannot be exact; it is the nearest official one.
+  Test: the header is `xs` and muted; the fold test presses it.
+
+### Changed: the status bar tooltip lists the workspaces
+
+- Orca's status bar items take only `text`, `icon`, `tone`, `tooltip`, `visible` (`statusBar.update`) and a
+  `command` when pressed; there is no hover popover, menu or sub-items, so a clickable list under the button is
+  not possible. The nearest official thing: `tooltipLines()` / `statusBarText()` in `src/focus/worker.ts` put one
+  line per working, waiting or finished workspace (up to 10, then `+N`) into the tooltip, as
+  `작업 · title (environment)`, and pressing the button shows the panel, where the rows are clickable and open
+  the workspace (paired-server rows over the CLI). Test: `worker.test.ts` tooltip lines.
+
+### Known limits
+
+- Bot pictures of paired servers: not fixed. A picture is named in the bot's own `bot.json` on its
+  own computer, and neither `orca worktree ps` nor `orca bot list` returns it for another
+  environment, so this PC cannot know which mascot a home-Mac bot has. Only bots on the computer
+  the Orca runs on can show one, and `scripts/mascots.mjs` (copies Orca's mascots with macOS
+  `sips`, from `/Applications`) works on macOS only. The Orca used on this PC keeps its mascots as
+  `.webp` outfits, not the SVG list the script reads, so it needs a rework either way.
+- Esc still does not cancel a rename (0.5.0): Orca's `Input` has no key handler; use the close
+  button.
+- `focus.show` uses the plugin key `local.nagne-custom` (a folder install); a catalog install gets
+  another key and would need `PANEL_PLUGIN` in `src/focus/remote.ts` changed.
+
+## 0.5.0
+
+### New: rename a section from the panel
+
+- A pencil button (`edit` icon) beside each section title opens a text field (Orca's `Input`).
+  Enter or the check button saves, the close button cancels, an empty name goes back to the
+  default (`This PC (computer name)` and so on, or Orca's name for a paired server). Emoji work.
+- It writes the plugin's own `Environment names` setting with `settings.set` (`src/focus/panel.tsx`
+  `saveName()`), the same text the Settings screen edits, so either place can change it. The new
+  `setEnvLabel()` in `src/focus/model.ts` replaces only that environment's line (keyed by `local`,
+  the environment id, or Orca's name for it; case ignored), keeps every other line, comment and
+  the order, and removes the line for an empty name. `EnvSection.orcaName` carries Orca's name.
+- `EnvSection.orcaName` is left out for this machine instead of set to `undefined`: with an
+  `undefined` property Orca answered `focus.list answered with a non-JSON value` and the panel
+  showed it as an error (seen once during the 0.5.0 install). Test: snapshot survives JSON unchanged.
+- After saving the panel asks the worker for a fresh list, so the new name shows at once.
+- Tests: `model.test.ts` (`setEnvLabel`: add, replace in place, empty removes, other names and
+  comments kept, Orca-name key replaced by id key, round trip through `parseEnvLabels`) and
+  `panel.test.tsx` (rename writes the setting, other names kept, empty removes, cancel writes
+  nothing).
+
+### Known limits
+
+- Esc does not cancel: Orca's `Input` has no key handler, so use the close button.
+- Orca's `Collapsible` title cannot hold a button, so the pencil sits beside the whole section, top-aligned with its title; the rows inside are about one button narrower.
+- Editing a name in Settings while the field is open does not update the field until it is opened
+  again.
+
+## 0.4.2
+
+### Symptom
+
+On the company Windows PC this machine's section was called `This Mac`. The owner: "왜 회사 PC가
+This Mac으로 보이지? 회사로 보여야 하는데."
+
+### Cause
+
+- `envName()` in `src/focus/model.ts` returned the fixed text `This Mac` for this machine whenever
+  the `Environment names` setting had no `local = ...` line, on every platform.
+- The setting was empty on this PC: Orca has no command to write a plugin's settings from
+  outside, so it has to be typed in Settings → Plugins (a plugin can write its own settings with
+  `orca.settings.set`, but nothing here triggers that, and Orca's stored settings are not edited
+  by hand).
+
+### Fix
+
+- New `localName(platform, host)` in `src/focus/model.ts`: `This PC` on Windows, `This Mac` on
+  macOS, `This computer` elsewhere, followed by the computer name, e.g. `This PC (BOB-BWG-EQR6)`.
+  `src/focus/worker.ts` (`thisMachine()`, `node:os` `hostname()`) passes it to `buildSnapshot` as
+  `options.localName`; `envName()` uses it only when no label names `local`.
+- A `local = ...` line in `Environment names` still wins, so `local = 🏢 회사` shows as `🏢 회사`.
+- Tests: `model.test.ts` (`localName` for each platform and the default; the unnamed-section test).
+
+### Known limits
+
+- (Fixed in 0.5.0: names can be set from the panel.) The company names had to be entered once in Settings → Plugins → Environment names:
+  `local = 🏢 회사`, `080203ca-7e8a-4397-9c0b-237d2a86540f = 🏠 집`,
+  `98b8a238-363e-4662-adca-e3162a84d398 = 💻 MBP`.
+
+## 0.4.1
+
+### Symptom
+
+The panel showed a red box, `[plugin:local.nagne-custom] worker disconnected before responding`,
+and kept showing it although the list underneath was current. Seen on the company Windows PC after
+the plugin was reinstalled or restarted while the panel was open. The plugin log had no line for
+it (the last line was the 0.3.0 `focus: paired environments not read: Command failed: orca
+environment list --json` of 00:42Z), so the worker itself had not failed.
+
+A second report: the turning mark of a working workspace moved in jerks.
+
+### Cause (reproduced)
+
+- Restarting the worker (`orca plugin restart local.nagne-custom`, a reinstall, an update, an idle
+  recycle) while the panel is open fails the panel's pending `focus.list` request with that
+  message. Reproduced on this PC: restart, then `orca plugin shot ... --panel focus`.
+- `src/focus/panel.tsx` `load()` stored the error and never asked again, and the worker's later
+  `focus.changed` update replaced the list but did not clear the error. So the box stayed for good.
+- The jerky mark: `panel.tsx` drew a working row as one of four text glyphs (`◐◓◑◒`) advanced by a
+  150 ms `setInterval` through an atom, so the panel re-rendered about 7 times a second and the
+  mark stepped a quarter turn each time.
+
+### Fix
+
+- `src/focus/panel.tsx`: `load()` asks again every `RETRY_MS` (1.5 s), up to 5 times, after a
+  failed read, and stops when the panel closes. The `focus.changed` handler clears the error.
+- `src/focus/panel.tsx`: a working row shows Orca's own `Spinner` component, which Orca animates
+  continuously, instead of the timer-driven glyphs. The timer, the `frame` atom and the glyph list
+  are gone. Rows are keyed by workspace id, and the worker posts `focus.changed` only when the list
+  changed, so a refresh does not restart the mark.
+- `src/focus/worker.ts`: the `workspace.changed` handler and the paired read in `remoteSoon()` log
+  and carry on instead of leaving a rejected promise.
+- Tests: `panel.test.tsx` (retry after a failed first read; error cleared by `focus.changed`;
+  Spinner rows, no glyph timer).
+
+### Known limits
+
+- Orca's `Spinner` has one fixed size, a little larger than the old glyph, and its label is hidden
+  (it is read as "Working" by screen readers).
+- A panel left open while the worker is down for longer than about 8 s keeps the error until the
+  worker is back, then clears it on its next update.
+
+## 0.4.0
+
+### Symptom
+
+On Windows paired servers (home Mac, laptop) never showed. The log had one line per minute:
+`focus: paired environments not read: Command failed: orca environment list --json`.
+
+### Cause and fix
+
+- `src/focus/remote.ts` `resolveCli()` found the Orca CLI only on macOS and otherwise ran `orca`
+  by name; the worker's `PATH` did not lead to it. On Windows `resolveCli()` now returns
+  `resources\bin\orca.exe` next to `Orca.exe` (Node cannot start the `orca.cmd` wrapper without a
+  shell). macOS is unchanged.
+- New setting **Orca CLI path** (`orcaCli`, `orca-plugin.json`, `src/focus/worker.ts`
+  `readSettings`). Default: empty, meaning the automatic lookup above (`orca` on `PATH` elsewhere).
+  A full path overrides it; on Windows use `orca.exe`, not `orca.cmd`. Check it: the panel shows
+  one section per paired server and `orca plugin logs local.nagne-custom` has no
+  `paired environments not read` line.
+- `brief()` in `remote.ts` adds the error code to that log line.
+
+### Known limits
+
+- Linux is not verified.
+- Whether the `Environment names` setting saves on Windows was checked only by unit tests.
+
+### Line endings
+
+The 0.4.0 pull request first showed +1144/-1091 because five files were rewritten with CRLF on
+Windows (`core.autocrlf=true`, and `plugin/.gitattributes` is `* -text`, so git did not
+normalize them). They were converted back to LF, `core.autocrlf=false` was set in the repository,
+and a root `.gitattributes` with `* text=auto eol=lf` was added. Write files with LF on Windows
+(for example Python `open(..., newline='')`), because `plugin/.gitattributes` keeps the content
+hash stable by disabling conversion.
+
+## 0.3.0
+
+- Focus panel: one section per environment (this machine and paired Orca servers) with live
+  workspaces, recent quiet ones, and a fold for those quiet longer than `foldDays`; starred
+  workspaces and bots on top, bots with their pictures; a status bar item and optional desktop
+  notification when an agent finishes.
+- Paired servers are read once a minute through the Orca CLI (`src/focus/remote.ts`); the CLI path
+  was found automatically on macOS only.
+- Settings: `Environment names`, `Include paired Orca servers`, fold days, seen linger minutes,
+  notification on done.

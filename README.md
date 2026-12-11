@@ -68,9 +68,9 @@ Settings, access, and development commands: [plugin/README.md](plugin/README.md)
 
 Known limits:
 
-- **Paired servers are read once a minute.** The plugin API returns only this Orca's own workspaces (checked on Orca 1.4.304), so the worker reads each paired server through the Orca CLI bundled with Orca. This Mac updates at once; a paired server can be up to a minute behind. The CLI path is found automatically on macOS only.
+- **Paired servers are read once a minute.** The plugin API returns only this Orca's own workspaces (checked on Orca 1.4.304), so the worker reads each paired server through the Orca CLI bundled with Orca. This Mac updates at once; a paired server can be up to a minute behind. The Orca CLI is found automatically inside the Orca app on macOS and Windows (`resources\bin\orca.exe`); on Linux, or for a non-standard install, set `Orca CLI path` in the plugin settings (on Windows point it to `orca.exe`, not `orca.cmd`).
 - **A finished row on a paired server clears when you press it in the panel**, or when its agent starts again. Orca does not tell the plugin that you opened that workspace some other way.
-- **Environment names come from a setting.** Write them in the plugin's `Environment names` setting (`local = 🏠 집`, `orca-Work = 🏢 회사`); left empty, sections keep Orca's names.
+- **Rename a section from the panel.** The pencil button beside a section's title (Enter saves, empty goes back to the default name); it writes the plugin's `Environment names` setting, so editing it in the plugin settings works too (`local = 🏠 집`, `orca-Work = 🏢 회사`, one per line). The status bar item `Focus ● 작업 N · 기다림 M` shows the totals and shows the panel when pressed. With no name, this machine shows as `This PC (computer name)` or `This Mac (computer name)` and paired servers keep Orca's names.
 
 ## Global config sync
 
