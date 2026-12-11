@@ -19,8 +19,10 @@ is listed; everything quiet folds away.
   작업이 있는 환경은 펼쳐지고, 조용한 환경은 접힙니다. 손으로 접거나 펼친 상태는 기억합니다.
 - **보이는 행**: 에이전트가 작업 중(강조색 ●), 내 입력을 기다리는 중(주황 `Needs you`),
   끝났는데 아직 열어보지 않음(초록 `Done`)인 워크스페이스.
-- **완료 표시**: 작업 중이던 에이전트가 멈추면 그 행이 초록 `Done`으로 바뀌고, 그 워크스페이스를
-  열 때까지 남습니다. 패널에서 행을 누르거나 Orca에서 그 워크스페이스로 가면 지워집니다.
+- **검색 및 필터**는 상단 돋보기에서 엽니다. 프로젝트, 작업공간, 봇, 작업 제목, 에이전트 이름으로 찾고
+  상태를 고릅니다. 접힌 구역도 검색합니다. 검색을 닫으면 이전 접힘 상태가 복원됩니다.
+- **완료 N개 확인**을 누르면 펼쳐 둔 구역이나 검색 결과에 보이는 완료 표시만 지워집니다.
+  작업공간을 열거나 Orca 자체의 읽음 상태를 바꾸지 않습니다. 기존처럼 행을 하나씩 눌러도 됩니다.
 - **비활성**: 위에는 에이전트가 일하는 중·기다림·끝났는데 아직 안 본 워크스페이스만 보입니다. 에이전트가
   없거나 끝나 닫혔거나 빈 셸 터미널만 남은 워크스페이스는 '최근 활동'이 몇 분 전이어도 바로 `비활성 N`
   접힘으로 내려갑니다(기간 설정은 없어졌습니다). 숨긴 프로젝트는 넣지 않습니다.
@@ -31,7 +33,7 @@ is listed; everything quiet folds away.
   접어 둔 봇은 상태 표시줄 숫자에 넣지 않습니다.
 - **행 이름**: `프로젝트 · 워크스페이스`로 적어 `main`이 여러 개여도 구분됩니다.
 - **알림**: 하단 상태 표시줄의 `Focus` 아이콘 색으로 알립니다. 입력 필요는 주황, 완료 미확인은
-  초록, 작업 중은 강조색입니다. 데스크톱 알림은 설정에서 켤 수 있습니다(기본 꺼짐).
+  초록, 작업 중은 강조색입니다. 입력 대기와 완료 데스크톱 알림은 각각 설정에서 켤 수 있습니다(기본 꺼짐).
 - **바로가기**는 하단 `Focus` 옆에 입력 필요, 완료, 작업 중 순서로 최대 3개가 표시됩니다.
   설정의 `Status bar workspace shortcuts`에서 0~3개를 선택합니다. 0이면 합계만 남습니다.
   다른 기기의 프로젝트는 합계와 툴팁에서 볼 수 있고, 이 창에서 열 수 있는 고정 봇은 바로가기에도 나옵니다.
@@ -39,7 +41,7 @@ is listed; everything quiet folds away.
   설정 → Environment names에 `local = 🏠 집`, `orca-Work = 🏢 회사`처럼 한 줄씩 저장되므로 설정 화면에서
   고쳐도 됩니다. `local`은 이 컴퓨터이고, 적은 순서대로 나옵니다.
 - **한계**: 페어링한 서버는 플러그인 API에 나오지 않아 Orca CLI로 1분마다 읽습니다. 그래서 이
-  Mac보다 최대 1분 늦고, 그쪽 완료 표시는 패널에서 행을 눌러야 지워집니다.
+  Mac보다 최대 1분 늦고, 그쪽 완료 표시는 패널에서 행을 누르거나 일괄 확인하면 지워집니다.
 
 ## Focus panel
 
@@ -48,9 +50,10 @@ is listed; everything quiet folds away.
   that way.
 - **Live rows are listed.** A workspace shows while an agent in it is working (accent dot), waits
   for your input (orange `Needs you`), or finished and you have not opened it since (green `Done`).
-- **Finished work stays green until you open it.** When an agent that was working stops, its row
+- **Finished work stays green until acknowledged.** When an agent that was working stops, its row
   turns `Done`. It clears when you press the row, when you go to that workspace in Orca, or when
-  the agent starts again. `Keep a finished row after opening it` lets it linger as `Seen`.
+  the agent starts again. You can also mark several rows as seen at once.
+  `Keep a finished row after opening it` lets a cleared row linger as `Seen`.
 - **Only live work is listed.** On top: an agent working, waiting for you, or finished and not
   opened yet (and starred rows). Every other workspace, however recent its last activity (no agent,
   an agent that ended, only an empty shell terminal left open), is in the `Quiet N` fold at once. There is no
@@ -70,6 +73,18 @@ is listed; everything quiet folds away.
   color when something finished and is unseen, accent while agents work. A desktop notification on
   finish is available as a setting (off by default).
 
+### Search and mark work as seen
+
+Press the magnifying glass to search projects, workspaces, bots, tasks and agent names. Every
+space-separated word must match somewhere in the row, including jobs beyond the first three.
+Combine the search with a status filter, or pick a status on its own. Results include closed
+sections and folded bots. Beyond the normal 30 quiet rows per machine, Focus shows up to 30
+additional matching quiet rows. Close search to restore your usual folds.
+
+**Mark N as seen** clears only the finished rows in expanded sections or in the current results.
+It keeps the original workspace open and leaves Orca's own unread flags alone. A newer completion
+or an unreachable machine is skipped. Each installation maintains its own Focus marks.
+
 ### Settings
 
 | Setting | Default | What it does |
@@ -81,6 +96,7 @@ is listed; everything quiet folds away.
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
 | Keep a finished row after opening it (minutes) | 0 | How long a done row lingers (as `Seen`) after you open it. |
 | Desktop notification when an agent finishes | off | Also show an Orca desktop notification when a row turns done. |
+| Desktop notification when an agent needs input | off | Notify when a workspace starts waiting for you. Includes paired machines and starred bots. Up to three desktop alerts per refresh, with input requests first. |
 
 Example `Environment names` value:
 
@@ -130,7 +146,7 @@ Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
   this id"), and the CLI's `worktree activate --environment` would change the other machine's window
   instead (stablyai/orca#51917). A folder workspace (a bot's home) of a paired server does open in this
   window, through `workspace.open` with its `folder:<id>`.
-- **A `Done` mark on a paired server** clears when you press its row or its agent starts again.
+- **A `Done` mark on a paired server** clears when you press its row, mark it as seen or its agent starts again.
   Orca reports the focused workspace only for this machine.
 - **A stop is noticed only while Orca runs.** The mark is set when the worker sees a busy
   workspace go quiet, so work that ends while Orca is closed is not marked.
@@ -157,7 +173,8 @@ orca plugin install "$PWD/plugin" --approve <fingerprint printed above>
 ```
 
 For an existing folder install, update the files in that same folder and run
-`orca plugin update local.nagne-custom`. Keep the folder for future updates.
+`orca plugin update local.nagne-custom`. Keep the folder for future updates. Orca asks for
+approval when a release adds a setting. Review the access and use the command it prints.
 
 Open the panel: the `Focus` icon (activity) in the right sidebar, or
 

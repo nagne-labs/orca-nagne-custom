@@ -69,12 +69,14 @@ For a folder install, update your checkout and run `orca plugin update local.nag
 
 The **Focus** status bar button shows totals across machines. Shortcuts beside it open workspaces in this window, prioritizing requests for input, then finished work, then running agents. Set **Status bar workspace shortcuts** to 0–3. Choose 0 to keep just the totals button.
 
-Settings, access, and development commands: [plugin/README.md](plugin/README.md).
+Use the **magnifying glass** to search across folds and filter by status. **Mark N as seen** clears the visible completions. Turn on **Desktop notification when an agent needs input** to get alerts for new requests.
+
+See [plugin/README.md](plugin/README.md) for settings, access, and development commands.
 
 Known limits:
 
 - **Paired servers are read once a minute.** The plugin API returns only this Orca's own workspaces (checked on Orca 1.4.304), so the worker reads each paired server through the Orca CLI bundled with Orca. This Mac updates at once; a paired server can be up to a minute behind. The Orca CLI is found automatically inside the Orca app on macOS and Windows (`resources\bin\orca.exe`); on Linux, or for a non-standard install, set `Orca CLI path` in the plugin settings (on Windows point it to `orca.exe`, not `orca.cmd`).
-- **A finished row on a paired server clears when you press it in the panel**, or when its agent starts again. Orca does not tell the plugin that you opened that workspace some other way.
+- **A finished row on a paired server clears when you press it in the panel**, mark it as seen, or its agent starts again. Orca does not tell the plugin that you opened that workspace some other way.
 - **Rename a section from the panel.** The pencil button beside a section's title (Enter saves, empty goes back to the default name); it writes the plugin's `Environment names` setting, so editing it in the plugin settings works too (`local = 🏠 집`, `orca-Work = 🏢 회사`, one per line). The status bar item `Focus ● 작업 N · 기다림 M` shows the totals and shows the panel when pressed. With no name, this machine shows as `This PC (computer name)` or `This Mac (computer name)` and paired servers keep Orca's names.
 
 ## Global config sync

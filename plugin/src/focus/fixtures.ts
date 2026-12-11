@@ -217,7 +217,7 @@ export const showcase: FocusSnapshot = {
       pinned: [item('s5', 'web · main', 'idle', { agent: null, pinned: true, since: NOW - 3 * 60 * min })],
       active: [
         item('s1', 'api · Payment webhook retry', 'input', { agent: 'codex', summary: 'Run the migration?', since: NOW - 2 * min }),
-        item('s2', 'web · Dark mode tokens', 'done', { summary: 'Opened a pull request', since: NOW - 4 * min }),
+        item('s2', 'web · Dark mode tokens', 'done', { completion: 1, summary: 'Opened a pull request', since: NOW - 4 * min }),
         item('s3', 'api · Fix login redirect', 'working', { summary: 'Keep the query string', since: NOW - 11 * min }),
         item('s4', 'pixel-game · main', 'working', { summary: 'Sword trail effect', since: NOW - 26 * min })
       ],
