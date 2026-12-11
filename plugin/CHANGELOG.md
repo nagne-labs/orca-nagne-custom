@@ -2,6 +2,23 @@
 
 Focus panel plugin (`local.nagne-custom`). Newest first.
 
+## 0.7.7
+
+### 바뀜: 다른 기기 구역의 프로젝트 줄을 눌러도 어느 창도 움직이지 않음
+
+- 오너 결정(12/11): 다른 기기(회사, 맥북 등) 구역의 프로젝트(워크트리) 줄을 누르면 그 기기의 Orca 창이 바뀌던 동작을
+  없앤다. 이제는 어떤 창도 바뀌지 않고, 이 패널 위쪽에 "다른 기기 작업공간은 아직 이 창에서 열 수 없어요"라는 짧은
+  안내가 4초 동안 떴다가 사라진다.
+- 봇(폴더) 줄은 0.7.5처럼 이 창에서 그대로 열린다. 이 기기의 줄도 그대로다.
+- 눌렀던 다른 기기 줄의 "완료" 표시는 전처럼 지워진다. 그래야 그 줄이 계속 완료로 남지 않는다.
+- 쓰이지 않게 된 `orca worktree activate --environment` 호출(`src/focus/remote.ts`의 `open`)은 지웠다.
+- Orca에 같은 요청이 이미 올라가 있어 우리 사례를 댓글로 남겼다:
+  https://github.com/stablyai/orca/issues/51917#issuecomment-7613344184 . 이 기능(host API 1.11)이 나오면
+  다른 기기 워크트리도 이 창에서 열도록 바꿀 수 있다.
+- 테스트: `worker.test.ts`의 "pressing a paired server's worktree opens nothing…"(CLI activate도, `workspace.open`도
+  부르지 않음)과 `panel.test.tsx`의 "pressing another computer's worktree row opens nothing and shows a short notice".
+  둘 다 0.7.6 코드에서는 실패한다.
+
 ## 0.7.6
 
 ### 고침: 새로고침을 눌러도 패널이 움직이지 않음
