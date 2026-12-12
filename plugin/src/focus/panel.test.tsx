@@ -43,6 +43,7 @@ const fold = (title: string) => ({ type: 'Collapsible', label: title })
 const searchButton = { type: 'IconButton', label: 'Search and filter' }
 const searchBox = { type: 'Input', label: 'Search and filter' }
 const filter = { type: 'Select', label: 'Filter by status' }
+const workingMark = { type: 'Text', text: /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]$/ }
 
 test('search combines project and task words with status, and closing restores the same folds', async () => {
   panel = await mount(panelModule, { host: hostWith(showcase), locale: 'en' })
@@ -231,13 +232,16 @@ test('pinned bots are listed, the rest fold, and the buttons move a bot across',
   assert.deepEqual(panel.errors, [])
 })
 
-test('completion check and running spinners share a fixed 16px slot with the seen dot', async () => {
+test('the compact spinner, standalone green check and seen dot stay aligned without borders', async () => {
   panel = await mount(panelModule, { host: hostWith(botActivity), locale: 'en' })
   const slots = nodes().filter(({ node }) => node.type === 'Box' && node.props?.width === 16 && node.props.height === 16)
   // The tree includes the idle bot inside the closed fold.
   assert.equal(slots.length, 5)
-  assert.equal(slots.filter(({ node }) => node.props?.border === 'success').length, 1)
-  assert.equal(slots.filter(({ node }) => (node.children?.[0] as Node)?.type === 'Spinner').length, 2)
+  assert.ok(slots.every(({ node }) => !node.props?.border && !node.props?.background))
+  assert.equal(panel.find({ type: 'Text', text: '✓' })?.props.tone, 'success')
+  assert.equal(panel.findAll(workingMark).length, 2)
+  assert.ok(panel.findAll(workingMark).every((mark) => mark.props.size === 'xs'))
+  assert.equal(panel.findAll({ type: 'Spinner' }).length, 0)
   assert.equal(panel.find({ type: 'Text', text: '●' })?.props.muted, true)
 })
 
@@ -266,10 +270,11 @@ test('a row shows a colored mark and title without a status word', async () => {
   assert.equal(tone('api · Fix login redirect'), undefined)
 })
 
-test('a working row shows Orca\'s own Spinner; rows in other states do not', async () => {
+test('only running bots and workspaces show the compact spinner', async () => {
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
   // Home is open: one working row (Fix login redirect) and one that needs you; the starred bot works too.
-  assert.equal(panel.findAll({ type: 'Spinner' }).length, 2)
+  assert.equal(panel.findAll(workingMark).length, 2)
+  assert.ok(panel.find({ type: 'List', label: /Fix login redirect · Working/ }))
 })
 
 test('the row of the workspace Orca shows now is highlighted', async () => {
@@ -327,12 +332,29 @@ test('the error also goes away when the restarted worker posts its list', async 
   assert.equal(panel!.find({ text: /worker disconnected before responding/ }), null)
 })
 
-test('the spinner is not turned by a timer: a worker update leaves the same rows spinning', async () => {
+test('working rows move together and stop animating when the panel is hidden', async () => {
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
-  const before = panel.findAll({ type: 'Spinner' }).length
+  const marks = () => panel!.findAll(workingMark).map((mark) => mark.text)
+  const before = marks()
+  await sleep(260)
+  await panel.settled()
+  assert.notEqual(marks()[0], before[0])
+  assert.equal(marks()[0], marks()[1])
+  await panel.setVisible(false)
+  const hidden = marks()
+  await sleep(260)
   await panel.post('focus.changed', { ...threeEnvironments, generatedAt: threeEnvironments.generatedAt + 1 })
-  assert.equal(panel.findAll({ type: 'Spinner' }).length, before)
-  assert.equal(panel.findAll({ type: 'Text', text: /^[◐◓◑◒]$/ }).length, 0)
+  assert.deepEqual(marks(), hidden)
+})
+
+test('a folded workspace does not keep redrawing the panel', async () => {
+  const data = { ...botActivity, bots: { pinned: [], folded: [] } }
+  panel = await mount(panelModule, { host: hostWith(data), locale: 'en' })
+  await panel.toggle(fold('Desktop'))
+  const folded = panel.tree()
+  await sleep(260)
+  await panel.settled()
+  assert.deepEqual(panel.tree(), folded)
 })
 
 function renaming(settings: Record<string, string> = {}) {
@@ -447,7 +469,8 @@ function refreshSlot(): { props: Record<string, unknown> | undefined; holds: str
 /** The text and kind of every row and heading below the header, in drawing order. */
 function body(): string[] {
   return nodes()
-    .filter(({ node }) => node.type !== 'Spinner' && node.type !== 'IconButton')
+    .filter(({ node }) => node.type !== 'Spinner' && node.type !== 'IconButton' &&
+      !(node.type === 'Text' && workingMark.text.test(String(node.children?.[0]))))
     .map(({ node }) => `${node.type}:${(node.children ?? []).filter((c) => typeof c === 'string').join('')}:${String(node.props?.title ?? '')}`)
 }
 

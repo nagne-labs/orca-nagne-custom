@@ -16,7 +16,11 @@ type DesktopClient = {
   call(method: 'plugins.open', target: { pluginKey: string; panelId: string }): Promise<unknown>
 }
 type ClientModule = {
-  RuntimeClient: new (profile: undefined, timeout: number, pairing: null, environment: null) => DesktopClient
+  RuntimeClient: new (profile: undefined, timeout: number, pairing: null, environment: string | null) => DesktopClient
+}
+type EnvironmentStoreModule = {
+  environmentStoreRunsInline(): boolean
+  useInlineEnvironmentStoreForCli(): void
 }
 
 /** Resolve only the running desktop's own module, never code next to a user-configured CLI. */
@@ -33,15 +37,15 @@ export function desktopClientPath(execPath: string, platform: string): string | 
 
 /**
  * Orca 1.4.305's paired-terminal-desktop-reveal uses this local-only RPC. The worker inherits
- * ORCA_USER_DATA_PATH for the running profile. Explicit nulls disable BOTH forms of pairing.
+ * ORCA_USER_DATA_PATH for the running profile. Navigation always uses the local client.
  * Load lazily so an incompatible desktop never breaks the rest of Focus.
  */
-function desktop(timeout: number): DesktopClient {
+function desktop(timeout: number, environment: string | null = null): DesktopClient {
   const path = desktopClientPath(process.execPath, process.platform)
   if (!path) throw new Error('Open Focus in the Orca desktop app to switch workspaces.')
   try {
     const { RuntimeClient } = createRequire(process.execPath)(path) as ClientModule
-    return new RuntimeClient(undefined, timeout, null, null)
+    return new RuntimeClient(undefined, timeout, null, environment)
   } catch {
     throw new Error('Orca desktop client unavailable. Check your Orca installation.')
   }
@@ -71,12 +75,31 @@ export async function inventory(worktrees: Promise<unknown>, tabs: Promise<unkno
 }
 
 /** Same local reads and panel command as the bundled CLI, without starting a process per call. */
-export async function readDesktopActivity(): Promise<unknown> {
-  const client = desktop(1500)
+function readActivity(client: DesktopClient) {
   return inventory(
     client.call('worktree.ps', { limit: 500 }).then((r) => r.result),
     client.call('terminal.list', { limit: 500, includeVisualLayouts: false }).then((r) => r.result)
   )
+}
+
+export async function readDesktopActivity(): Promise<unknown> {
+  return readActivity(desktop(1500))
+}
+
+/** Use the bundled CLI's own saved-environment lookup, exactly as its entry point does.
+ * The packaged CLI does not ship a separate environment-store worker. Older bundles
+ * without the inline entry point use the ordinary CLI instead. */
+export function readPairedActivity(id: string): Promise<unknown> | null {
+  const path = desktopClientPath(process.execPath, process.platform)
+  if (!path || !id || id === 'local') return null
+  try {
+    const store = createRequire(process.execPath)(path.replace('cli/runtime/client.js',
+      'shared/remote-runtime/host-store/runtime-environment-store-execution.js')) as EnvironmentStoreModule
+    if (!store.environmentStoreRunsInline()) store.useInlineEnvironmentStoreForCli()
+    return readActivity(desktop(3500, id))
+  } catch {
+    return null
+  }
 }
 
 export async function showOnDesktop(pluginKey: string): Promise<void> {

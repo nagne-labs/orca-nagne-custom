@@ -533,6 +533,66 @@ test('paired environments get their own named sections', async () => {
   assert.equal(host.callsOf('workspace.open').length, 0)
 })
 
+test('a paired poll replaces a seen dot with fresh work before the next full inventory', async () => {
+  const id = remoteId(workEnv.id, 'identity:checkout')
+  const end = Date.now() - 2000
+  const checkout = {
+    ...psResult.worktrees[0], identity: { key: 'checkout' }, address: { worktree: 'identity:checkout' },
+    unread: true, sidebarStatus: 'done', agents: [{ state: 'done', updatedAt: end, agentType: 'codex' }]
+  }
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs(workEnv.id, { worktrees: [checkout] }) }))
+  const working = { ...checkout, agents: [{ ...checkout.agents[0], programStatus: { state: 'working', observedAt: end + 1000 } }] }
+  let result: unknown = { worktrees: [{ ...working, worktreeId: 'other' }] }
+  remote.poll = async (env) => {
+    assert.equal(env, workEnv.id)
+    return result
+  }
+  await start({ remote, workspaces: list(), storage: { 'focus.pins': [id] } })
+  const paired = async () => (await worker!.request('focus.list', {})).environments.find((s) => s.id === workEnv.id)!.pinned[0]!
+  await fresh()
+  assert.equal((await paired()).status, 'done')
+  await worker!.request('focus.open', { id })
+  await fresh()
+  assert.equal((await paired()).status, 'seen')
+  await worker!.request('focus.poll', {})
+  assert.equal((await paired()).status, 'seen')
+  result = { worktrees: [working] }
+  await worker!.request('focus.poll', {})
+  assert.equal((await paired()).status, 'working')
+  assert.equal((await paired()).seenAt, undefined)
+  result = { worktrees: [] }
+  await worker!.request('focus.poll', {})
+  assert.equal((await paired()).status, 'working')
+  result = { worktrees: [checkout] }
+  await worker!.request('focus.poll', {})
+  assert.equal((await paired()).status, 'done')
+})
+
+test('overlapping polls coalesce and a newer full refresh wins over a slow poll', async () => {
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs(workEnv.id, psResult) }))
+  let calls = 0
+  let resume!: () => void
+  let ready!: () => void
+  const started = new Promise<void>((resolve) => { ready = resolve })
+  remote.poll = async () => {
+    calls++
+    ready()
+    await new Promise<void>((resolve) => { resume = resolve })
+    return { worktrees: [{ ...psResult.worktrees[2], identity: { key: 'wt2:local:5e21' }, agents: [],
+      status: 'active', sidebarStatus: 'done' }] }
+  }
+  await start({ remote, workspaces: list() })
+  await fresh()
+  const old = worker!.request('focus.poll', {})
+  await started
+  await worker!.request('focus.poll', {})
+  await fresh()
+  resume()
+  await old
+  assert.equal(calls, 1)
+  assert.equal((await worker!.request('focus.list', {})).counts.working, 1)
+})
+
 test('a paired worktree reveals the current terminal on this desktop without activating the remote host', async () => {
   const cli: string[][] = []
   const targets: unknown[] = []

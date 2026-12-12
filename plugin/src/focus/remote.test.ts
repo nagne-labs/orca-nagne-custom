@@ -92,6 +92,43 @@ describe('reading a paired environment', () => {
     assert.equal(envs[0]?.error, null)
     assert.equal(sources.length, 4)
   })
+
+  test('only a newer live program signal can supersede a completed hook', () => {
+    const ended = Date.now() - 10_000
+    const status = (state: string, observedAt: number, liveTerminalCount = 1) => {
+      const [s] = sourcesFromPs('work', { worktrees: [{
+        ...psResult.worktrees[0], liveTerminalCount, sidebarStatus: 'done',
+        agents: [{ state: 'done', agentType: 'codex', hasLivePty: true, stateStartedAt: ended - 1000,
+          updatedAt: ended, programStatus: { state, observedAt } }]
+      }] })
+      return liveStatus(s!.ws, s!.agents, s!.agentsKnown)
+    }
+    assert.equal(status('working', ended + 1), 'working')
+    assert.equal(status('blocked', ended + 1), 'input')
+    assert.equal(status('working', ended - 1), null)
+    assert.equal(status('working', ended + 1, 0), null)
+    assert.equal(status('idle', ended + 1), null)
+  })
+
+  test('a fresh Codex spinner belongs only to its own live pane and checkout', () => {
+    const now = Date.now()
+    const agent = { state: 'done', agentType: 'codex', paneKey: 'tab:leaf', updatedAt: now - 4000 }
+    const status = (change = {}, agents = [agent]) => {
+      const [s] = sourcesFromPs('work', {
+        worktrees: [{ ...psResult.worktrees[0], agents, sidebarStatus: 'done' }],
+        terminals: [{ worktreeId: psResult.worktrees[0]!.worktreeId, tabId: 'tab', leafId: 'leaf',
+          handle: 'term_1', agentIdentity: 'codex', connected: true, title: '⠙ Review | my-project', lastOutputAt: now, ...change }]
+      })
+      return liveStatus(s!.ws, s!.agents, s!.agentsKnown)
+    }
+    assert.equal(status(), 'working')
+    assert.equal(status({}, []), 'working')
+    for (const change of [{ worktreeId: 'elsewhere' }, { leafId: 'another' }, { orphaned: true },
+      { connected: false }, { agentIdentity: null }, { title: 'Review | my-project' }, { lastOutputAt: now - 5000 }]) {
+      assert.equal(status(change), null)
+    }
+    assert.equal(status({ lastOutputAt: now - 60_000 }, []), null)
+  })
 })
 
 describe('finding the Orca CLI', () => {
