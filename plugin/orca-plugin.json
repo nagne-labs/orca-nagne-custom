@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.9.8",
-  "description": "Focus groups workspaces by machine and folds idle workspaces after three days. Starred workspaces and bots stay on top. The status bar shows totals and up to three shortcuts.",
+  "version": "0.9.9",
+  "description": "Focus groups workspaces by machine and folds idle workspaces after three days. One status bar button shows the total. Hover for details or click to open Focus.",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.259"
@@ -47,7 +47,6 @@
       {
         "id": "focus-1",
         "text": "…",
-        "icon": "activity",
         "tone": "neutral",
         "tooltip": "Focus: go to this workspace",
         "command": "focus.go1"
@@ -55,7 +54,6 @@
       {
         "id": "focus-2",
         "text": "…",
-        "icon": "activity",
         "tone": "neutral",
         "tooltip": "Focus: go to this workspace",
         "command": "focus.go2"
@@ -63,7 +61,6 @@
       {
         "id": "focus-3",
         "text": "…",
-        "icon": "activity",
         "tone": "neutral",
         "tooltip": "Focus: go to this workspace",
         "command": "focus.go3"
@@ -76,15 +73,15 @@
       },
       {
         "id": "focus.go1",
-        "title": "Focus: go to workspace 1 of the status bar"
+        "title": "Focus: open priority workspace 1"
       },
       {
         "id": "focus.go2",
-        "title": "Focus: go to workspace 2 of the status bar"
+        "title": "Focus: open priority workspace 2"
       },
       {
         "id": "focus.go3",
-        "title": "Focus: go to workspace 3 of the status bar"
+        "title": "Focus: open priority workspace 3"
       }
     ],
     "settings": [
@@ -124,9 +121,9 @@
       {
         "key": "statusBarShortcuts",
         "title": "Status bar workspace shortcuts",
-        "description": "Maximum number of workspaces to show beside Focus. Choose 0 to keep only the totals. Shortcuts open in this window, with work waiting for you first.",
+        "description": "Show up to three workspace buttons beside Focus. With zero, the three priority commands still work from the command palette and keybindings.",
         "type": "integer",
-        "default": 3,
+        "default": 0,
         "minimum": 0,
         "maximum": 3
       },

@@ -42,6 +42,35 @@ function checkoutHost() {
   return { host, closer }
 }
 
+test('a missing project root stops review, while a live root permits stale checkout cleanup', async () => {
+  const root = { id: 'repo::D:/old/app', repoId: 'repo', path: 'D:/old/app', hostId: 'local',
+    identity: { key: 'root' }, isMainWorktree: true, git: { path: 'D:/old/app', isMainWorktree: true } }
+  const worktree = { ...checkoutHost().host.worktree, repoId: 'repo', branch: '', head: '',
+    git: { path: target.path, branch: '', head: '', isMainWorktree: false } }
+  let absent = true
+  const calls: string[][] = []
+  const closer = createCloser(() => ({ ...target, checkoutBranch: '' }), () => 0, async (_, args) => {
+    calls.push(args)
+    if (args[0] === 'terminal') return { terminals: [], totalCount: 0, truncated: false }
+    if (args[0] === 'status') return { runtime: checkoutHost().host.runtime }
+    if (args[1] === 'show') return { worktree }
+    assert.deepEqual(args, ['worktree', 'list', '--environment', 'office', '--repo', 'id:repo', '--limit', '500'])
+    return { worktrees: [root, worktree], truncated: false, totalCount: 2 }
+  }, async (env, selector, path) => {
+    assert.deepEqual([env, selector, path], ['office', 'identity:root', root.path])
+    return absent
+  })
+  const blocked = { blocked: 'missingProject', projectPath: root.path }
+  assert.deepEqual(await closeReply(() => closer.review(target.id)), blocked)
+  absent = false
+  const review = await closer.review(target.id)
+  assert.equal(review.checkoutBranch, '')
+  const final = closer.confirm(review.token, 'remove')
+  absent = true
+  assert.deepEqual(await closeReply(() => closer.execute(final.token)), blocked)
+  assert.equal(calls.some((args) => args[1] === 'rm' || args[1] === 'setup-delete'), false)
+})
+
 test('an idle linked worktree needs both confirmations and uses only non-forced removal', async () => {
   const { host, closer } = checkoutHost()
   const review = await closer.review(target.id)
@@ -139,7 +168,11 @@ test('Orca removal diagnostics distinguish Git changes, untracked content, sessi
     ['Worktree is locked by Git.', { reason: 'locked' }],
     ['Worktree has uncommitted or untracked changes, and it contains submodules.', { reason: 'submodules' }],
     ['Failed to delete worktree at /other. ?? secret', undefined],
-    ['timeout', undefined]
+    ['spawn git ENOENT', { reason: 'gitStart' }],
+    ['Failed to delete worktree at /work/api. spawn git.exe ENOENT', { reason: 'gitStart' }],
+    ['timeout', { reason: 'timeout' }],
+    ['Stopped waiting, but Orca may still be deleting the checkout.', { reason: 'timeout' }],
+    ['diagnostic containing private details', undefined]
   ] as const) {
     const { host, closer } = checkoutHost()
     host.error = error

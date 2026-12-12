@@ -232,8 +232,20 @@ test('a blocked checkout names the workspace and Git item without guessing a ses
   await panel.press({ type: 'Button', text: 'Remove workspace…' })
   await panel.press({ type: 'Button', text: 'Delete checkout folder' })
   assert.equal(panel.find({ type: 'Callout' })?.props.title, 'Work · api')
-  assert.ok(panel.find({ text: /Untracked files blocked removal.*node_modules/ }))
+  assert.ok(panel.find({ text: /Untracked files or links blocked removal.*node_modules/ }))
   assert.equal(panel.find({ text: /active sessions/ }), null)
+  assert.ok(panel.find({ type: 'IconButton', label: 'Dismiss notice' }))
+})
+
+test('a missing project points to the old root and does not present a delete button', async () => {
+  const host = mockHost({ requests: {
+    'focus.list': () => showcase,
+    'focus.reviewClose': () => ({ blocked: 'missingProject' as const, projectPath: 'D:/old/client' })
+  } })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  await panel.press({ type: 'IconButton', label: 'Close api · Fix login redirect…' })
+  assert.ok(panel.find({ text: /registered project folder is missing.*D:\/old\/client/ }))
+  assert.equal(panel.find({ type: 'Button', text: 'Remove workspace…' }), null)
   assert.ok(panel.find({ type: 'IconButton', label: 'Dismiss notice' }))
 })
 

@@ -2,8 +2,8 @@
 import type { Completion, FocusItem, FocusSnapshot } from './focus/model'
 
 export type CloseAction = 'stop' | 'remove'
-export type CloseBlock = 'expired' | 'review' | 'target' | 'checkout' | 'terminals' | 'connection'
-export type CloseReply<T> = T | { blocked: CloseBlock }
+export type CloseBlock = 'expired' | 'review' | 'target' | 'checkout' | 'terminals' | 'connection' | 'missingProject'
+export type CloseReply<T> = T | { blocked: CloseBlock; projectPath?: string }
 export type CloseReview = {
   token: string
   machine: string
@@ -15,7 +15,7 @@ export type CloseReview = {
   checkoutBranch?: string
 }
 export type RemovalIssue = {
-  reason: 'changes' | 'untracked' | 'sessions' | 'locked' | 'submodules' | 'pending' | 'replaced'
+  reason: 'changes' | 'untracked' | 'sessions' | 'locked' | 'submodules' | 'pending' | 'replaced' | 'gitStart' | 'timeout'
   example?: string
 }
 export type CloseResult = { closed: number; total: number; uncertain: boolean; removed?: boolean; issue?: RemovalIssue }

@@ -6,7 +6,7 @@ type Flow =
   | { phase: 'busy' }
   | { phase: 'review' | 'final'; review: CloseReview; item: FocusItem; action?: CloseAction }
   | { phase: 'result'; result: CloseResult; workspace: string }
-  | { phase: 'error'; reason: CloseBlock; workspace?: string }
+  | { phase: 'error'; reason: CloseBlock; workspace?: string; projectPath?: string }
 
 // Transient by design. Reopening the panel never restores a destructive confirmation.
 const flow = atom<Flow | null>(null)
@@ -50,7 +50,7 @@ export function reviewClose(item: FocusItem): void {
   if (current) resetClose()
   void run(async () => {
     const review = await plugin.request('focus.reviewClose', { id: item.id })
-    return 'blocked' in review ? { phase: 'error', reason: review.blocked, workspace: item.title }
+    return 'blocked' in review ? { phase: 'error', reason: review.blocked, workspace: item.title, projectPath: review.projectPath }
       : { phase: 'review', item, review }
   })
 }
@@ -61,17 +61,21 @@ function succeeded(result: CloseResult): boolean {
 
 const removalHelp: Record<RemovalIssue['reason'], { ko: string; en: string }> = {
   changes: {
-    ko: '커밋하지 않은 변경이 있어 삭제하지 않았습니다. git status로 확인하고 변경 사항을 커밋하거나 따로 보관하세요.',
-    en: 'Uncommitted changes blocked removal. Check git status and commit or stash your changes.'
+    ko: '수정한 파일을 보호하기 위해 삭제를 중단했습니다. 이 작업공간에서 변경을 커밋하거나 Git에 임시 보관한 뒤 다시 시도하세요.',
+    en: 'Removal stopped to protect your edits. Commit them or save them temporarily with Git stash in this workspace.'
   },
   untracked: {
-    ko: 'Git이 추적하지 않는 항목이 있어 삭제하지 않았습니다. git status로 확인하고 필요한 파일을 따로 보관하세요.',
-    en: 'Untracked files blocked removal. Check git status and move any files you need outside this checkout.'
+    ko: 'Git에 저장되지 않은 파일이나 링크가 있습니다. 해당 항목을 작업공간 밖에 보관한 뒤 다시 시도하세요.',
+    en: 'Untracked files or links blocked removal. Move them outside this workspace before retrying.'
   },
   sessions: {
     ko: '세션 종료를 확인하지 못했습니다. 이 작업공간의 터미널과 에이전트를 확인하세요.',
     en: 'Session shutdown could not be confirmed. Check this workspace’s terminals and agents.'
   },
+  gitStart: { ko: 'Orca가 Git을 시작하지 못했습니다. 해당 기기에서 프로젝트 폴더 경로와 Git 설치를 확인하세요.',
+    en: 'Orca could not start Git. Check the project path and Git installation on that computer.' },
+  timeout: { ko: '삭제 응답을 기다리는 시간이 지났습니다. 기기에서 삭제가 진행 중일 수 있으니 작업공간 상태를 확인하세요.',
+    en: 'The request timed out. Removal may still be running on that computer. Check the workspace before retrying.' },
   locked: { ko: 'Git에서 잠근 작업공간입니다. 잠금 사유를 확인하세요.', en: 'Git has locked this worktree. Check the lock reason.' },
   submodules: { ko: '하위 모듈이 있어 삭제하지 않았습니다. 보관할 변경 사항을 확인하세요.', en: 'Submodules blocked removal. Check them for local work.' },
   pending: { ko: '삭제가 진행 중입니다. 새로고침으로 완료 여부를 확인하세요.', en: 'Removal is in progress. Refresh to check the result.' },
@@ -79,6 +83,8 @@ const removalHelp: Record<RemovalIssue['reason'], { ko: string; en: string }> = 
 }
 
 const blockedHelp: Record<CloseBlock, { ko: string; en: string }> = {
+  missingProject: { ko: '등록된 프로젝트 폴더를 찾을 수 없습니다. 경로를 확인한 뒤 이미 옮겼다면 Orca에서 이전 프로젝트 등록을 해제하세요.',
+    en: 'The registered project folder is missing. Check the path. If you moved the project, remove its old registration in Orca.' },
   expired: { ko: '확인 시간 60초가 지났습니다. ×를 눌러 다시 확인하세요.',
     en: 'The 60-second review expired. Select × to review again.' },
   review: { ko: '이 확인 요청은 더 이상 유효하지 않습니다. ×를 눌러 처음부터 확인하세요.',
@@ -100,6 +106,7 @@ export function closeNotice() {
   const ko = env.locale.toLowerCase().startsWith('ko')
   let title = current.workspace || (ko ? '요청을 중단했습니다' : 'Request interrupted')
   let detail = current.phase === 'error' ? blockedHelp[current.reason][ko ? 'ko' : 'en'] : ''
+  if (current.phase === 'error' && current.projectPath) detail += ' · ' + current.projectPath
   if (current.phase === 'result') {
     const { closed, total, removed, issue } = current.result
     const stopped = ko ? `터미널 ${total}개 중 ${closed}개 종료 확인` : `${closed} of ${total} terminals stopped`
@@ -111,7 +118,7 @@ export function closeNotice() {
       detail = issue ? removalHelp[issue.reason][ko ? 'ko' : 'en']
         : (ko ? '삭제 완료 응답이 없습니다. 다시 시도하기 전에 목록을 새로고침해 확인하세요.'
           : 'Removal was not confirmed. Refresh to check the workspace before retrying.')
-      if (issue?.example) detail += (ko ? ' 차단 항목 · ' : ' Blocked by · ') + issue.example
+      if (issue?.example) detail += (ko ? ' 첫 항목 · ' : ' First item · ') + issue.example
     } else {
       title = stopped
       detail = ko ? '남은 터미널 상태를 확인하지 못해 추가 종료를 중단했습니다.'
@@ -186,7 +193,7 @@ export function closeScreen(clearDot: (item: FocusItem) => void) {
         <Button tone="danger" onPress={() => run(async () => {
           const result = await plugin.request('focus.executeClose', { token })
           const workspace = `${machine} · ${title}`
-          return 'blocked' in result ? { phase: 'error', reason: result.blocked, workspace }
+          return 'blocked' in result ? { phase: 'error', reason: result.blocked, workspace, projectPath: result.projectPath }
             : { phase: 'result', workspace, result }
         })}>{removing ? (ko ? '체크아웃 폴더 삭제' : 'Delete checkout folder') : stopLabel}</Button>
       ) : item.status === 'seen' && !item.pinned && item.seenAt !== undefined ? (

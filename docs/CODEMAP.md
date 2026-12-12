@@ -1,6 +1,6 @@
 # orca-nagne-custom 코드맵
 
-Focus 0.9.8 기준입니다. 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
+Focus 0.9.9 기준입니다. 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
 
 ## 변경할 곳 찾기
 
@@ -22,8 +22,11 @@ Focus 0.9.8 기준입니다. 사용자 안내는 [한국어](../README.ko.md)와
 2. 워커는 저장된 목록을 먼저 돌려주거나 로컬 결과를 먼저 그립니다. 로컬에서는 `workspace.list`와 데스크톱의 일괄 조회를 결합합니다. 일괄 응답에서 빠진 작업공간은 필요한 경우 호스트 API로 보완합니다.
 3. 페어링한 기기는 CLI로 목록을 읽고 기기별로 `worktree ps`와 `terminal list`를 합칩니다. 기기 ID와 작업공간 선택자를 함께 사용합니다. 같은 이름의 프로젝트는 경로로 구분하고 터미널 상태를 합칠 때 실제 작업공간 ID도 확인합니다.
 4. 모델이 작업 중·입력 대기·완료를 판정하고 확인 기록을 반영합니다. `buildSnapshot`이 기기별 행과 봇을 나누고, `groupByAge`가 비활성 행을 분류합니다. 패널과 상태 표시줄은 같은 결과를 사용합니다.
+   `statusBarText`가 합계와 마우스를 올렸을 때 보이는 상태별 개수를 만듭니다. `updateJumpButtons`는 표시 개수(기본 0)와 별도로 명령용 대상을 최대 3개 유지합니다.
 5. 패널이 `focus.list`로 목록을 요청합니다. 워커는 표시 내용이 바뀌면 `focus.changed`를 보냅니다. 검색은 접힌 행까지 읽고, 목록 한도를 넘긴 Quiet 항목만 `focus.searchQuiet`로 추가 조회합니다.
 6. 행과 하단 바로가기는 `openRow`를 공유합니다. 같은 행의 동시 요청은 한 번만 처리합니다. Git 작업공간은 `resolveTerminal`로 실제 탭을 조회합니다. 실행 중인 터미널이 없다는 완전한 응답을 받으면 체크아웃을 검증하고 명령 없이 셸 하나를 엽니다. 로컬은 `terminal.focus`, 원격은 현재 데스크톱에서 `terminal.reveal`을 호출합니다. 폴더와 Orca가 직접 제공하는 활성 원격 작업공간은 `workspace.open`을 씁니다. 전환 실패 시 완료 표시가 유지됩니다.
+
+삭제를 검토할 때 브랜치와 두 HEAD 값이 모두 비어 있으면 `checkoutStamp`가 같은 저장소의 기본 작업공간을 찾습니다. `desktop.ts`의 `missingWorkspaceRoot`가 해당 기기에서 같은 경로의 파일 상태를 조회해 ENOENT를 확인한 경우에만 이전 등록 경로를 안내합니다. 프로젝트 등록을 자동 해제하지 않습니다.
 
 ### 상태와 저장 위치
 
