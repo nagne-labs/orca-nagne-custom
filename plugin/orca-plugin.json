@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "Focus groups live workspaces by machine, folds quiet ones away, and keeps starred workspaces and bots on top. The status bar shows totals and up to three shortcuts to workspaces that open in this window.",
   "license": "MIT",
   "engines": {
@@ -100,7 +100,7 @@
       {
         "key": "pairedEnvironments",
         "title": "Include paired Orca servers",
-        "description": "Reads each paired server once a minute through the Orca CLI bundled with this Orca. Off: only this machine's workspaces.",
+        "description": "Discover paired workspaces every minute and check their activity every 5 seconds while Focus is visible. Turn off to show only this machine.",
         "type": "boolean",
         "default": true
       },

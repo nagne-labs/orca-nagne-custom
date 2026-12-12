@@ -4,7 +4,7 @@
 // when `workspace.list` and `workspace.open` handle paired hosts everywhere. Only read from a
 // paired CLI. Sending it an activation would change the other computer's window.
 import { execFile } from 'node:child_process'
-import { inventory, revealOnDesktop, showOnDesktop, type DesktopReveal } from './desktop'
+import { inventory, readPairedActivity, revealOnDesktop, showOnDesktop, type DesktopReveal } from './desktop'
 import type { AgentRow, EnvMeta, Source, WorkspaceRow } from './model'
 
 /** Keep the owner's raw id in the worker. The panel and stored pins use the stable CLI selector. */
@@ -14,6 +14,8 @@ export type RemoteRead = { envs: EnvMeta[]; sources: PairedSource[] }
 export interface RemoteSource {
   /** Every paired environment with its workspaces; an unreachable one comes back with `error`. */
   read(cli?: string): Promise<RemoteRead>
+  /** Read activity only for a host already discovered by the full inventory. */
+  poll?(envId: string, cli: string): Promise<unknown>
   /** Look up the current pane, then reveal it on this desktop if the click is still current. */
   open?(source: PairedSource, cli: string, current: () => boolean): Promise<boolean>
   /** Shows this plugin's Focus panel in Orca's right sidebar; opening it twice leaves it open. */
@@ -34,6 +36,11 @@ export function selectorOf(envId: string, id: string): string {
 
 type PsAgent = {
   address?: string | null
+  paneKey?: string
+  updatedAt?: number
+  mainAgent?: { state?: string; stateStartedAt?: number }
+  programStatus?: { state?: string; observedAt?: number }
+  hasLivePty?: boolean
   state?: string
   agentType?: string | null
   taskTitle?: string | null
@@ -67,24 +74,56 @@ type PsRow = {
 const STATES = new Set(['working', 'permission', 'done', 'active', 'inactive'])
 const AGENT_STATES = new Set(['working', 'blocked', 'waiting', 'done'])
 
-function agentsOf(row: PsRow): AgentRow[] {
+function spinningCodex(pane: Terminal, after: number): boolean {
+  const output = pane.lastOutputAt ?? 0
+  return pane.connected === true && pane.agentIdentity === 'codex' && output > after &&
+    Math.abs(Date.now() - output) < 30_000 && /^[\u2801-\u28ff◐-◓]\s/u.test(pane.title ?? '')
+}
+
+function agentsOf(row: PsRow, panes: Map<string, Terminal>): AgentRow[] {
   const agents: AgentRow[] = []
   for (const a of row.agents ?? []) {
     if (!a.state || !AGENT_STATES.has(a.state)) continue
+    let state = a.state as AgentRow['state']
+    let since = a.stateStartedAt ?? 0
+    const pane = (a.address && panes.get(a.address)) || (a.paneKey && panes.get(a.paneKey))
+    const own = pane && row.worktreeId && pane.worktreeId === row.worktreeId ? pane : null
+    // A completed hook can outlive the turn. Only newer activity from the same
+    // live agent may override it. Shell output and a project marked in-progress are insufficient.
+    if (state === 'done' && a.hasLivePty !== false && (row.liveTerminalCount ?? 0) > 0) {
+      const ended = Math.max(since, a.updatedAt ?? 0, a.mainAgent?.stateStartedAt ?? 0)
+      const reported = a.programStatus?.observedAt ?? 0
+      const signal = a.programStatus?.state
+      if (reported > ended && (signal === 'working' || signal === 'blocked')) {
+        state = signal
+        since = reported
+      } else if (own && a.agentType === 'codex' && spinningCodex(own, Math.max(ended, reported))) {
+        state = 'working'
+        since = own.lastOutputAt!
+      }
+    }
     agents.push({
-      terminalId: a.address ?? null,
+      terminalId: own?.handle ?? a.address ?? null,
       title: a.conversationName?.trim() || a.displayName?.trim() || null,
       agent: a.agentType ?? null,
-      state: a.state as AgentRow['state'],
-      stateStartedAt: a.stateStartedAt ?? 0,
+      state,
+      stateStartedAt: since,
       task: a.taskTitle?.trim() ? { title: a.taskTitle.trim() } : null
     })
+  }
+  // A newly started turn may have a terminal but no agent record yet. Use no
+  // conversation title from this fallback, even if an older tab was restored.
+  if (!row.agents?.length && row.worktreeId && (row.liveTerminalCount ?? 0) > 0) {
+    for (const [handle, pane] of panes) {
+      if (handle !== pane.handle || pane.worktreeId !== row.worktreeId || !spinningCodex(pane, 0)) continue
+      agents.push({ terminalId: handle, agent: 'codex', state: 'working', stateStartedAt: pane.lastOutputAt!, title: null })
+    }
   }
   return agents
 }
 
 function activityOf(row: PsRow, names: Set<string>, panes: Map<string, Terminal>) {
-  const agents = agentsOf(row)
+  const agents = agentsOf(row, panes)
   let conflictingTitle = false
   for (const agent of agents) {
     if (!agent.terminalId || !row.repo || row.botHome) continue
@@ -124,19 +163,23 @@ function activityRows(result: unknown) {
   const names = new Set(rows.map((row) => row.repo ?? ''))
   const panes = new Map<string, Terminal>()
   if (Array.isArray(terminals)) {
-    for (const pane of terminals) if (pane.handle && !pane.orphaned) panes.set(pane.handle, pane)
+    for (const pane of terminals) {
+      if (!pane.handle || pane.orphaned) continue
+      panes.set(pane.handle, pane)
+      if (pane.tabId && pane.leafId) panes.set(`${pane.tabId}:${pane.leafId}`, pane)
+    }
   }
   return rows.map((row) => ({ row, activity: activityOf(row, names, panes) }))
 }
 
-/** Join the desktop activity batch to workspace.list by the same exact id Orca uses. */
+/** Join an activity batch by the same exact id Orca uses for a workspace. */
 export function localActivityFromPs(result: unknown) {
-  const byId = new Map<string, ReturnType<typeof activityOf>>()
+  const byId = new Map<string, ReturnType<typeof activityOf> & { worktreeId: string }>()
   for (const { row, activity } of activityRows(result)) {
     if (!row.worktreeId || !row.status || !STATES.has(row.status) || !Array.isArray(row.agents) ||
       typeof row.liveTerminalCount !== 'number' || typeof row.unread !== 'boolean') continue
     const id = row.identity?.key && !row.worktreeId.startsWith('folder:') ? `identity:${row.identity.key}` : row.worktreeId
-    byId.set(id, activity)
+    byId.set(id, { ...activity, worktreeId: row.worktreeId })
   }
   return byId
 }
@@ -216,11 +259,24 @@ type Terminal = {
   leafId?: string | null
   orphaned?: boolean
   connected?: boolean
+  agentIdentity?: string
+  lastOutputAt?: number
   title?: string
 }
 
 export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun = runCli, reveal: DesktopReveal = revealOnDesktop): RemoteSource {
+  const readHost = (cli: string, id: string) => inventory(
+    run(cli, ['worktree', 'ps', '--environment', id, '--limit', '500']),
+    run(cli, ['terminal', 'list', '--environment', id, '--limit', '500'])
+  )
   return {
+    async poll(envId, override) {
+      if (!override && run === runCli) {
+        const read = readPairedActivity(envId)
+        if (read) return read
+      }
+      return readHost(override || defaultCli, envId)
+    },
     async read(override) {
       const cli = override?.trim() || defaultCli
       const listed = (await run(cli, ['environment', 'list'])) as { environments?: { id: string; name: string }[] }
@@ -229,10 +285,7 @@ export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun =
       const envs = await Promise.all(
         paired.map(async (env): Promise<EnvMeta> => {
           try {
-            const result = await inventory(
-              run(cli, ['worktree', 'ps', '--environment', env.id, '--limit', '500']),
-              run(cli, ['terminal', 'list', '--environment', env.id, '--limit', '500'])
-            )
+            const result = await readHost(cli, env.id)
             sources.push(...sourcesFromPs(env.id, result))
             return { id: env.id, name: env.name, error: null }
           } catch (error) {
