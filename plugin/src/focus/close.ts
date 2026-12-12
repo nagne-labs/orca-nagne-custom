@@ -1,7 +1,7 @@
 // Only a confirmed, live set of terminal handles may be stopped. The panel supplies a
 // workspace id once, then opaque tokens. It never chooses the host, CLI, path or handles.
 import { randomUUID } from 'node:crypto'
-import type { CloseAction, CloseResult, CloseReview } from '../protocol'
+import type { CloseAction, CloseResult, CloseReview, RemovalIssue } from '../protocol'
 import { LOCAL_ENV, type Source } from './model'
 import { resolveCli, runCli, selectorOf, type CliRun } from './remote'
 
@@ -43,6 +43,28 @@ type Session = {
   panes: { handle: string; identity: string; name: string }[]
 }
 const changed = () => new Error('Terminal selection changed or expired. Review the workspace again.')
+
+/** Orca may return Git porcelain instead of its generic refusal. Interpret only the
+ * diagnostic after the reviewed path. Never forward whole CLI errors or retry removal. */
+function removalIssue(error: unknown, path: string): RemovalIssue | undefined {
+  if (!(error instanceof Error)) return
+  const prefix = `Failed to delete worktree at ${path}. `
+  const start = error.message.indexOf(prefix)
+  const detail = start < 0 ? error.message : error.message.slice(start + prefix.length).trimStart()
+  if (start >= 0) {
+    const row = /^(\?\?|[MADRCUT]{1,2}) +([^\r\n]+)/.exec(detail)
+    if (row) {
+      const example = row[2]!.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 96)
+      return { reason: row[1] === '??' ? 'untracked' : 'changes', example }
+    }
+  }
+  if (/worktree is locked by git|cannot remove a locked working tree/i.test(detail)) return { reason: 'locked' }
+  if (/working trees containing submodules|it contains submodules/i.test(detail)) return { reason: 'submodules' }
+  if (/failed to physically stop every PTY|physical PTY teardown|running agent sessions/i.test(detail)) return { reason: 'sessions' }
+  if (/worktree deletion already in progress/i.test(detail)) return { reason: 'pending' }
+  if (/a different checkout is now at/i.test(detail)) return { reason: 'replaced' }
+  if (/worktree has uncommitted or untracked changes|contains modified or untracked files/i.test(detail)) return { reason: 'changes' }
+}
 
 /** Verify the checkout on its own host, including the Git result and branch-preservation support. */
 async function checkoutStamp(target: CloseTarget, run: CliRun): Promise<string> {
@@ -150,9 +172,12 @@ export function createCloser(lookup: (id: string) => CloseTarget | undefined, no
               '--worktree', target.selector]) as { removed?: boolean; removing?: boolean; branchDeleted?: boolean; replacementCheckoutAtPath?: boolean }
             const removed = receipt?.removed === true && !receipt.removing &&
               receipt.branchDeleted === false && !receipt.replacementCheckoutAtPath
-            return { removed, uncertain: !removed, total: panes.length, closed: removed ? panes.length : 0 }
-          } catch {
-            return { removed: false, uncertain: true, total: panes.length, closed: 0 }
+            const issue: RemovalIssue | undefined = receipt?.replacementCheckoutAtPath ? { reason: 'replaced' }
+              : receipt?.removing ? { reason: 'pending' } : undefined
+            return { removed, uncertain: !removed, total: panes.length, closed: removed ? panes.length : 0, ...(issue && { issue }) }
+          } catch (error) {
+            const issue = removalIssue(error, target.path)
+            return { removed: false, uncertain: true, total: panes.length, closed: 0, ...(issue && { issue }) }
           }
         }
         // A new pane must never be swept up by a wildcard close. Recheck each remaining

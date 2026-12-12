@@ -29,14 +29,15 @@ function checkoutHost() {
       branch: 'refs/heads/topic', head: 'commit', isArchived: false, isMainWorktree: false,
       git: { isMainWorktree: false, branch: 'refs/heads/topic', path: target.path } },
     runtime: { runtimeId: 'machine', capabilities: ['worktree.remove-branch-policy.v1'] },
-    rows: [] as ReturnType<typeof pane>[], removals: [] as string[][], removed: true
+    rows: [] as ReturnType<typeof pane>[], removals: [] as string[][], removed: true, error: '', removing: false
   }
   const closer = createCloser(() => ({ ...target, checkoutBranch: 'topic' }), () => 100, async (_, args) => {
     if (args[0] === 'status') return { runtime: host.runtime }
     if (args[1] === 'show') return { worktree: host.worktree }
     if (args[1] === 'list') return { terminals: host.rows, totalCount: host.rows.length, truncated: false }
     host.removals.push(args)
-    return { removed: host.removed, branchDeleted: false }
+    if (host.error) throw new Error(host.error)
+    return { removed: host.removed, removing: host.removing, branchDeleted: false }
   })
   return { host, closer }
 }
@@ -82,6 +83,41 @@ test('a refused removal never forces a retry or separately stops terminals', asy
   const result = await closer.execute(final.token)
   assert.equal(result.removed, false)
   assert.deepEqual(host.removals, [['worktree', 'rm', '--environment', 'office', '--worktree', 'identity:api']])
+})
+
+test('Orca removal diagnostics distinguish Git changes, untracked content, sessions and timeouts', async () => {
+  for (const [error, expected] of [
+    ['Failed to delete worktree at /work/api. M src/one file.ts\n M src/private.ts', { reason: 'changes', example: 'src/one file.ts' }],
+    ['Failed to delete worktree at /work/api. ?? node_modules\n    at private stack', { reason: 'untracked', example: 'node_modules' }],
+    ['Failed to delete worktree at /work/api. ?? running agent sessions', { reason: 'untracked', example: 'running agent sessions' }],
+    ['Worktree has uncommitted or untracked changes.', { reason: 'changes' }],
+    ['Refusing to remove worktree with running agent sessions: example', { reason: 'sessions' }],
+    ['Worktree is locked by Git.', { reason: 'locked' }],
+    ['Worktree has uncommitted or untracked changes, and it contains submodules.', { reason: 'submodules' }],
+    ['Failed to delete worktree at /other. ?? secret', undefined],
+    ['timeout', undefined]
+  ] as const) {
+    const { host, closer } = checkoutHost()
+    host.error = error
+    const review = await closer.review(target.id)
+    const final = closer.confirm(review.token, 'remove')
+    const result = await closer.execute(final.token)
+    assert.equal(result.removed, false)
+    assert.deepEqual(result.issue, expected)
+    assert.deepEqual(host.removals, [['worktree', 'rm', '--environment', 'office', '--worktree', 'identity:api']])
+  }
+})
+
+test('a pending receipt stays unconfirmed and does not send a second removal', async () => {
+  const { host, closer } = checkoutHost()
+  host.removing = true
+  const review = await closer.review(target.id)
+  const final = closer.confirm(review.token, 'remove')
+  const result = await closer.execute(final.token)
+  assert.equal(result.removed, false)
+  assert.equal(result.uncertain, true)
+  assert.deepEqual(result.issue, { reason: 'pending' })
+  assert.equal(host.removals.length, 1)
 })
 
 function setup() {
