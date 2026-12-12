@@ -28,9 +28,10 @@ import {
   type PanelContext
 } from 'orca'
 import {
-  allItems, matchesQuery, plainName, repeatsName, setEnvLabel,
+  allItems, matchesQuery, plainName, QUIET_DAYS, repeatsName, setEnvLabel,
   type BotSection, type Completion, type EnvSection, type FocusItem, type FocusSnapshot, type FocusStatus
 } from './model'
+import { closeNotice, closeScreen, resetClose, reviewClose } from './close-panel'
 import '../protocol'
 
 const snapshot = atom<FocusSnapshot | null>(null)
@@ -64,15 +65,16 @@ const LABELS = {
     changeQuery: 'Try another search or change the status filter.',
     markSeen: (n: number) => `Mark ${n} as seen`,
     markHint: 'Clear the visible Done marks in Focus without opening any workspace.',
-    dismiss: (title: string) => `Move ${title} to Quiet`,
-    dismissHint: 'Move to Quiet and leave the workspace open',
+    dismiss: (title: string) => `Clear follow-up for ${title}`,
+    dismissHint: 'Clear the gray dot and leave the workspace open',
+    stop: (title: string) => `Close ${title}…`,
     moreMatches: (n: number) => `${n} more quiet matches. Narrow your search.`,
     working: 'Working',
     input: 'Needs you',
     done: 'Done',
     seen: 'Seen',
-    idle: 'Quiet',
-    older: (n: number) => `Quiet ${n}`,
+    idle: 'Idle',
+    older: (n: number, open: boolean) => `Quiet ${n} · ${QUIET_DAYS}d+   ${open ? 'Hide' : 'Show'}`,
     capped: (n: number) => `${n} more not listed`,
     nothing: 'Nothing needs you here',
     unreachable: 'Not connected',
@@ -85,7 +87,6 @@ const LABELS = {
     cancel: 'Cancel',
     pin: 'Keep on top',
     unpin: 'Stop keeping on top',
-    pinHint: 'Star a bot to keep it listed outside this fold.',
     avatar: (name: string) => `${name} picture`,
     empty: 'No workspaces yet',
     emptyHint: 'Workspaces and bots of this Orca and its paired environments show up here.',
@@ -105,15 +106,16 @@ const LABELS = {
     changeQuery: '검색어나 상태 필터를 바꿔 보세요.',
     markSeen: (n: number) => `완료 ${n}개 확인`,
     markHint: '작업공간을 열지 않고 현재 보이는 완료 표시만 Focus에서 지웁니다.',
-    dismiss: (title: string) => `${title} 비활성으로 접기`,
-    dismissHint: '작업공간을 닫지 않고 비활성으로 접기',
+    dismiss: (title: string) => `${title} 이어가기 표시 지우기`,
+    dismissHint: '작업공간을 열어 둔 채 회색 점만 지우기',
+    stop: (title: string) => `${title} 작업공간 닫기…`,
     moreMatches: (n: number) => `비활성 결과가 ${n}개 더 있어요. 검색어를 좁혀 보세요.`,
     working: '작업중',
     input: '입력 필요',
     done: '완료',
     seen: '확인함',
     idle: '비활성',
-    older: (n: number) => `비활성 ${n}`,
+    older: (n: number, open: boolean) => `Quiet ${n} · ${QUIET_DAYS}일 이상   ${open ? '접기' : '펼치기'}`,
     capped: (n: number) => `${n}개는 목록에서 뺐어요`,
     nothing: '지금 볼 작업이 없어요',
     unreachable: '연결 안 됨',
@@ -126,7 +128,6 @@ const LABELS = {
     cancel: '취소',
     pin: '위에 고정',
     unpin: '고정 풀기',
-    pinHint: '별을 누르면 그 봇은 접힘 밖에 항상 보여요.',
     avatar: (name: string) => `${name} 그림`,
     empty: '아직 워크스페이스가 없어요',
     emptyHint: '이 Orca와 페어링한 환경의 워크스페이스와 봇이 여기에 보여요.',
@@ -249,12 +250,13 @@ function pin(item: FocusItem, pinned: boolean): void {
   void plugin.request('focus.pin', { id: item.id, pinned }).then(showSnapshot, fail)
 }
 
-export function setup(ctx: PanelContext): void {
+export function setup(ctx: Pick<PanelContext, 'subscriptions'>): void {
   stopped = false
   ctx.subscriptions.push({
     dispose: () => {
       stopped = true
       lookup++
+      resetClose()
     }
   })
   ctx.subscriptions.push(plugin.on('focus.changed', showSnapshot))
@@ -300,6 +302,9 @@ const ACTION_HEIGHT = TITLE_HEIGHT + 12
 function Line({ item }: { item: FocusItem }) {
   const labels = t()
   const quiet = item.status === 'idle'
+  const linked = item.linked?.[0]
+  const status = quiet && linked ? linked.status : item.status
+  const since = quiet && linked ? linked.since : item.since
   // A bot's agent often names its own chat after the bot; say it once, in the title.
   const said = item.summary ?? item.agent
   const detail = item.bot && repeatsName(said, item.name, item.title) ? null : said
@@ -307,7 +312,7 @@ function Line({ item }: { item: FocusItem }) {
   const many = item.jobs.length > 1
   const title = (
     <Row gap="xs" align="center">
-      <StatusMark status={item.status} />
+      <StatusMark status={status} />
       {/* `xs` is still too big beside a line of text; a fixed box sizes the picture like Orca's sidebar does. */}
       {item.bot && !item.avatar ? (
         <Box width={20} height={20} shrink={false} align="center" justify="center">
@@ -322,9 +327,9 @@ function Line({ item }: { item: FocusItem }) {
         </Box>
       ) : null}
       <Text
-        weight={quiet ? 'regular' : 'medium'}
-        muted={quiet}
-        tone={item.status === 'done' || item.status === 'input' ? TONE[item.status] : undefined}
+        weight={status === 'idle' ? 'regular' : 'medium'}
+        muted={status === 'idle'}
+        tone={status === 'done' || status === 'input' ? TONE[status] : undefined}
         truncate
       >
         {item.botName && (item.status === 'working' || item.status === 'input') ? `${item.botName} · ${item.title}` : item.title}
@@ -339,10 +344,19 @@ function Line({ item }: { item: FocusItem }) {
         </Box>
         {many ? <Box shrink={false}><Text muted size="xs">{`×${item.jobs.length}`}</Text></Box> : null}
         <Box width={AGE_WIDTH} shrink={false} align="end" justify="center">
-          {item.since > 0 ? <RelativeTime at={item.since} format="duration" muted /> : null}
+          {since > 0 ? <RelativeTime at={since} format="duration" muted /> : null}
         </Box>
       </Box>
       {item.location ? <Text muted size="xs" truncate>{item.location}</Text> : null}
+      {linked ? (
+        <Row align="center" gap="xs">
+          {!quiet ? <StatusMark status={linked.status} /> : null}
+          <Text size="xs" muted={linked.status === 'working'} tone={linked.status === 'input' ? 'warning' : undefined} truncate>
+            {linked.title}
+          </Text>
+          {item.linked!.length > 1 ? <Text size="xs" muted>{`+${item.linked!.length - 1}`}</Text> : null}
+        </Row>
+      ) : null}
       {quiet ? null : many
         ? item.jobs.slice(0, 3).map((job, n) => (
             <Text key={n} muted={job.state === 'working'} tone={job.state === 'working' ? undefined : 'warning'} size="xs" truncate>
@@ -365,6 +379,11 @@ function Line({ item }: { item: FocusItem }) {
   )
 }
 
+function clearDot(item: FocusItem): void {
+  if (item.seenAt === undefined || item.pinned) return
+  void plugin.request('focus.dismissSeen', { id: item.id, seenAt: item.seenAt }).then(showSnapshot, fail)
+}
+
 /** One row: press it to open its workspace; the star on the right keeps it on top. */
 function StarRow({ item }: { item: FocusItem }) {
   const labels = t()
@@ -372,18 +391,19 @@ function StarRow({ item }: { item: FocusItem }) {
   return (
     <Box direction="row" width="100%" gap="none" align="start">
       <Box grow shrink minWidth={0}>
-        <List label={[item.title, item.location, labels[item.status]].filter(Boolean).join(' · ')}>
+        <List label={[item.title, item.location, item.status !== 'idle' || !item.linked ? labels[item.status] : null,
+          item.linked?.[0] && labels[item.linked[0].status]].filter(Boolean).join(' · ')}>
           <ListItem current={item.id === read(focused)} onPress={() => open(item)}>
             <Line item={item} />
           </ListItem>
         </List>
       </Box>
       <Box width={DISMISS_WIDTH} height={ACTION_HEIGHT} shrink={false} align="center" justify="center">
-        {item.status === 'seen' && seenAt !== undefined && !item.pinned ? (
-          <IconButton icon="close" label={labels.dismiss(item.title)} tooltip={labels.dismissHint}
-            variant="ghost" size="xs" onPress={() => {
-              void plugin.request('focus.dismissSeen', { id: item.id, seenAt }).then(showSnapshot, fail)
-            }} />
+        {item.canClose && !item.bot ? (
+          <IconButton icon="close" label={labels.stop(item.title)} variant="ghost" size="xs" onPress={() => reviewClose(item)} />
+        ) : item.status === 'seen' && seenAt !== undefined && !item.pinned ? (
+          <IconButton icon="remove" label={labels.dismiss(item.title)} tooltip={labels.dismissHint}
+            variant="ghost" size="xs" onPress={() => clearDot(item)} />
         ) : null}
       </Box>
       <Box width={STAR_WIDTH} height={ACTION_HEIGHT} shrink={false} align="center" justify="center">
@@ -449,22 +469,17 @@ function Environment({ section }: { section: EnvSection }) {
       ) : null}
       {section.pinned.length > 0 ? <Rows items={section.pinned} /> : null}
       {section.active.length > 0 ? <Rows items={section.active} /> : null}
-      {section.pinned.length + section.active.length === 0 && !section.error ? (
+      {section.pinned.length + section.active.length + older === 0 && !section.error ? (
         <Text muted size="xs">
           {labels.nothing}
         </Text>
       ) : null}
       {older > 0 ? (
         <Stack gap="xs">
-          {/* Orca's Collapsible title has one fixed size, so the fold header is a pressable line of
-              its smallest muted text; the rows open and close under it. */}
-          <List label={labels.older(older)}>
-            <ListItem onPress={() => update(view, (v) => ({ ...v, older: { ...v.older, [section.id]: !olderOpen } }))}>
-              <Text muted size="xs">
-                {olderOpen ? '▾' : '▸'} {labels.older(older)}
-              </Text>
-            </ListItem>
-          </List>
+          <Button size="sm" variant="outline" icon={olderOpen ? 'collapse' : 'expand'}
+            onPress={() => update(view, (v) => ({ ...v, older: { ...v.older, [section.id]: !olderOpen } }))}>
+            {labels.older(older, olderOpen)}
+          </Button>
           {olderOpen ? (
             <Stack gap="xs">
               <Rows items={section.older} />
@@ -532,14 +547,7 @@ function Bots({ bots }: { bots: BotSection }) {
           open={state.bots ?? false}
           onChange={(open) => update(view, (v) => ({ ...v, bots: open }))}
         >
-          <Stack gap="none">
-            <Text muted size="xs">
-              {labels.pinHint}
-            </Text>
-            {bots.folded.map((item) => (
-              <StarRow key={item.id} item={item} />
-            ))}
-          </Stack>
+          <Rows items={bots.folded} />
         </Collapsible>
       ) : null}
     </Stack>
@@ -552,7 +560,8 @@ function resultsFor(data: FocusSnapshot): FocusItem[] | null {
   const mode = read(statusFilter)
   if (!text && mode === 'all') return null
   const matches = allItems(data).filter((item) =>
-    (mode === 'all' || item.status === mode) && (!text || matchesQuery(item, text))
+    (mode === 'all' || (item.status === mode && !(mode === 'idle' && item.linked)) ||
+      item.linked?.some((p) => p.status === mode)) && (!text || matchesQuery(item, text))
   )
   return matches.concat(read(overflow)?.items ?? [])
 }
@@ -628,6 +637,8 @@ function SearchResults({ data, items }: { data: FocusSnapshot; items: FocusItem[
 export const REFRESH_SLOT = 32
 
 export default function Panel() {
+  const confirmation = closeScreen(clearDot)
+  if (confirmation) return confirmation
   const labels = t()
   const data = read(snapshot)
   const error = read(failure)
@@ -636,6 +647,7 @@ export default function Panel() {
   const searchOpen = read(searching)
   const header = (
     <Stack gap="xs">
+      {closeNotice()}
       <Row gap="xs" align="center">
         <Box grow shrink minWidth={0}>
           {results ? <Text muted size="xs">{labels.matches(results.length)}</Text> : (

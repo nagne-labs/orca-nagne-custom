@@ -5,7 +5,7 @@ import {
   advanceSeen,
   buildSnapshot,
   envName,
-  IDLE_ROW_CAP,
+  QUIET_ROW_CAP,
   KEEP_UNTIL_DISMISSED,
   isBotWorkspace,
   liveStatus,
@@ -206,24 +206,39 @@ describe('sections', () => {
       live,
       seen: extra.seen ?? {},
       pins: extra.pins ?? [],
-      options: { seenLingerMinutes: 0, labels: parseEnvLabels(extra.labels ?? ''), localName: 'This PC (BOB)' },
+      options: { labels: parseEnvLabels(extra.labels ?? ''), localName: 'This PC (BOB)' },
       now: NOW
     })
   }
   const ids = (items: { id: string }[]) => items.map((i) => i.id)
 
-  test('only live rows are listed; every quiet one, a shell left open and a recent active included, goes straight to the fold', () => {
+  test('recent idle workspaces follow live work without affecting live counts', () => {
     const recentShell = src('qwen', 'active', { daysAgo: 0 })
-    const [section] = build([src('run', 'working'), src('nap', 'inactive', { daysAgo: 0 }), recentShell, src('old', 'inactive', { daysAgo: 8 })]).environments
-    assert.deepEqual(ids(section!.active), ['run'])
-    assert.deepEqual(ids(section!.older).sort(), ['nap', 'old', 'qwen'])
+    const snapshot = build([src('run', 'working'), src('nap', 'inactive'), recentShell, src('old', 'inactive', { daysAgo: 8 })])
+    const [section] = snapshot.environments
+    assert.deepEqual(ids(section!.active), ['run', 'qwen', 'nap'])
+    assert.deepEqual(ids(section!.older), ['old'])
     assert.equal(section!.olderHidden, 0)
+    assert.deepEqual(snapshot.counts, { input: 0, working: 1, done: 0, seen: 0 })
+  })
+
+  test('Quiet starts exactly at 72 hours and needs a known positive timestamp', () => {
+    const at = NOW - 72 * 60 * 60 * 1000
+    const entries = [at - 1, at, at + 1, 0, null, NOW + 1].map((time, i) => {
+      const source = src(String(i), 'inactive')
+      source.ws.status!.lastActivityAt = time
+      return source
+    })
+    const [section] = build(entries).environments
+    assert.deepEqual(ids(section!.older), ['1', '0'])
+    assert.deepEqual(ids(section!.active).sort(), ['2', '3', '4', '5'])
   })
 
   test('the fold lists quiet rows up to the row cap and counts the rest', () => {
-    const many = Array.from({ length: IDLE_ROW_CAP + 4 }, (_, i) => src(`q${i}`, 'inactive', { daysAgo: i }))
-    const [section] = build(many).environments
-    assert.equal(section!.older.length, IDLE_ROW_CAP)
+    const many = Array.from({ length: QUIET_ROW_CAP + 4 }, (_, i) => src(`q${i}`, 'inactive', { daysAgo: i + 3 }))
+    const [section] = build([...many, src('recent', 'inactive')]).environments
+    assert.deepEqual(ids(section!.active), ['recent'])
+    assert.equal(section!.older.length, QUIET_ROW_CAP)
     assert.equal(section!.older[0]!.id, 'q0')
     assert.equal(section!.olderHidden, 4)
   })
@@ -269,7 +284,7 @@ describe('sections', () => {
       [
         ['🏢 회사', false, ['office'], []],
         ['🏠 집', true, ['home'], []],
-        ['orca-Laptop', false, [], ['lap']]
+        ['orca-Laptop', false, ['lap'], []]
       ]
     )
   })
@@ -292,6 +307,21 @@ describe('sections', () => {
     assert.deepEqual(snap.bots.pinned.map((b) => [b.id, b.pinned, b.status]), [['bot-b', true, 'idle']])
     assert.deepEqual(ids(snap.bots.active!), ['bot-c', 'bot-a'])
     assert.deepEqual(snap.bots.folded, [])
+  })
+
+  test('a bot surfaces its linked project activity on the same machine without duplicate totals', () => {
+    const home = src('Editor', 'inactive', { bot: true })
+    const peer = src('other', 'inactive', { bot: true, botName: 'Editor', env: 'e-work' })
+    const run = src('build', 'working', { botName: 'Editor' })
+    const wait = src('review', 'permission', { botName: 'Editor' })
+    const snap = build([run, home, peer, wait], { envs: [local, work] })
+    assert.deepEqual(snap.bots.active!.map((b) => b.id), ['Editor'])
+    assert.deepEqual(snap.bots.active![0]!.linked?.map((p) => p.status), ['input', 'working'])
+    assert.deepEqual(ids(snap.bots.folded), ['other'])
+    assert.deepEqual(snap.counts, { working: 1, input: 1, done: 0, seen: 0 })
+    assert.equal(build([home, run], { pins: ['Editor'] }).bots.pinned[0]!.linked?.length, 1)
+    assert.deepEqual(build([home, src('build', 'inactive', { botName: 'Editor' })]).bots.active, [])
+    assert.deepEqual(build([home, run, { ...peer, env: LOCAL_ENV }]).bots.active, [])
   })
 
   test('counts include active bots only once even when pinned', () => {
@@ -333,7 +363,7 @@ test('a snapshot survives JSON unchanged: no undefined values for Orca to refuse
     live: new Map(),
     seen: {},
     pins: [],
-    options: { seenLingerMinutes: 0, labels: [], localName: 'This PC' },
+    options: { labels: [], localName: 'This PC' },
     now: 1
   } as never)
   assert.deepEqual(JSON.parse(JSON.stringify(snap)), snap)

@@ -1,7 +1,17 @@
 // The panel <-> worker contract, declared once; panels and the worker both read it.
 import type { Completion, FocusItem, FocusSnapshot } from './focus/model'
 
-export {}
+export type CloseAction = 'stop' | 'remove'
+export type CloseReview = {
+  token: string
+  machine: string
+  title: string
+  path: string
+  count: number
+  names: string[]
+  checkoutBranch?: string
+}
+export type CloseResult = { closed: number; total: number; uncertain: boolean; removed?: boolean }
 
 declare module 'orca' {
   interface PluginRequests {
@@ -13,11 +23,16 @@ declare module 'orca' {
     'focus.open': { input: { id: string }; output: { opened: boolean } }
     /** Clear only the completions shown when the user pressed the button. */
     'focus.markSeen': { input: { items: Completion[] }; output: FocusSnapshot }
-    /** Move a retained row into Quiet without closing or switching workspaces. */
+    /** End follow-up for this visit. The usual idle age rule determines placement. */
     'focus.dismissSeen': { input: { id: string; seenAt: number }; output: FocusSnapshot }
+    /** Only the worker knows the handles. Each confirmation consumes its own short-lived token. */
+    'focus.reviewClose': { input: { id: string }; output: CloseReview }
+    'focus.confirmClose': { input: { token: string; action: CloseAction }; output: { token: string } }
+    'focus.cancelClose': { input: { token: string }; output: null }
+    'focus.executeClose': { input: { token: string }; output: CloseResult }
     /** Search quiet workspaces beyond the normal per-environment preview. */
     'focus.searchQuiet': { input: { query: string }; output: { items: FocusItem[]; hidden: number } }
-    /** Pulls a bot out of the fold, or puts it back. */
+    /** Pin or unpin a workspace or bot without changing its activity. */
     'focus.pin': { input: { id: string; pinned: boolean }; output: FocusSnapshot }
   }
   interface PluginPanelEvents {
