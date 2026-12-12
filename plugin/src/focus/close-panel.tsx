@@ -1,11 +1,11 @@
 import { atom, Button, Callout, env, IconButton, plugin, read, Row, set, Spinner, Stack, Text } from 'orca'
-import type { CloseAction, CloseResult, CloseReview } from '../protocol'
+import type { CloseAction, CloseResult, CloseReview, RemovalIssue } from '../protocol'
 import type { FocusItem } from './model'
 
 type Flow =
   | { phase: 'busy' }
   | { phase: 'review' | 'final'; review: CloseReview; item: FocusItem; action?: CloseAction }
-  | { phase: 'result'; result: CloseResult }
+  | { phase: 'result'; result: CloseResult; workspace: string }
   | { phase: 'error' }
 
 // Transient by design. Reopening the panel never restores a destructive confirmation.
@@ -55,6 +55,25 @@ function succeeded(result: CloseResult): boolean {
   return !result.uncertain && (result.removed ?? (result.closed === result.total))
 }
 
+const removalHelp: Record<RemovalIssue['reason'], { ko: string; en: string }> = {
+  changes: {
+    ko: '커밋하지 않은 변경이 있어 삭제하지 않았습니다. git status로 확인하고 변경 사항을 커밋하거나 따로 보관하세요.',
+    en: 'Uncommitted changes blocked removal. Check git status and commit or stash your changes.'
+  },
+  untracked: {
+    ko: 'Git이 추적하지 않는 항목이 있어 삭제하지 않았습니다. git status로 확인하고 필요한 파일을 따로 보관하세요.',
+    en: 'Untracked files blocked removal. Check git status and move any files you need outside this checkout.'
+  },
+  sessions: {
+    ko: '세션 종료를 확인하지 못했습니다. 이 작업공간의 터미널과 에이전트를 확인하세요.',
+    en: 'Session shutdown could not be confirmed. Check this workspace’s terminals and agents.'
+  },
+  locked: { ko: 'Git에서 잠근 작업공간입니다. 잠금 사유를 확인하세요.', en: 'Git has locked this worktree. Check the lock reason.' },
+  submodules: { ko: '하위 모듈이 있어 삭제하지 않았습니다. 보관할 변경 사항을 확인하세요.', en: 'Submodules blocked removal. Check them for local work.' },
+  pending: { ko: '삭제가 진행 중입니다. 새로고침으로 완료 여부를 확인하세요.', en: 'Removal is in progress. Refresh to check the result.' },
+  replaced: { ko: '같은 경로에 다른 작업공간이 있습니다. 새로고침 후 대상을 확인하세요.', en: 'A different checkout now occupies this path. Refresh and check the target.' }
+}
+
 /** Finishing a request always returns to the list. Only successes fade automatically. */
 export function closeNotice() {
   const current = read(flow)
@@ -64,17 +83,22 @@ export function closeNotice() {
   let detail = ko ? '대상을 확인할 수 없거나 요청이 만료됐습니다. 새로고침 후 다시 확인하세요.'
     : 'The workspace could not be verified or the review expired. Refresh and check again.'
   if (current.phase === 'result') {
-    const { closed, total, removed } = current.result
+    const { closed, total, removed, issue } = current.result
     const stopped = ko ? `터미널 ${total}개 중 ${closed}개 종료 확인` : `${closed} of ${total} terminals stopped`
     if (succeeded(current.result)) {
       return <Callout tone="success" title={removed ? (ko ? '작업공간 삭제 완료' : 'Workspace removed') : stopped} />
     }
-    title = removed === false ? (ko ? '삭제를 확인하지 못했습니다' : 'Removal not confirmed') : stopped
-    detail = removed === false
-      ? (ko ? '변경 파일이나 실행 중인 세션이 있을 수 있습니다. 새로고침 후 상태를 확인하세요.'
-        : 'Check for uncommitted files or active sessions. Refresh to verify the result.')
-      : (ko ? '남은 터미널 상태를 확인하지 못해 추가 종료를 중단했습니다.'
-        : 'Remaining terminals could not be verified. No further requests were sent.')
+    if (removed === false) {
+      title = current.workspace
+      detail = issue ? removalHelp[issue.reason][ko ? 'ko' : 'en']
+        : (ko ? '삭제 완료 응답이 없습니다. 다시 시도하기 전에 목록을 새로고침해 확인하세요.'
+          : 'Removal was not confirmed. Refresh to check the workspace before retrying.')
+      if (issue?.example) detail += (ko ? ' 차단 항목 · ' : ' Blocked by · ') + issue.example
+    } else {
+      title = stopped
+      detail = ko ? '남은 터미널 상태를 확인하지 못해 추가 종료를 중단했습니다.'
+        : 'Remaining terminals could not be verified. No further requests were sent.'
+    }
   }
   return (
     <Row gap="xs" align="start">
@@ -137,7 +161,7 @@ export function closeScreen(clearDot: (item: FocusItem) => void) {
       ) : null}
       {final ? (
         <Button tone="danger" onPress={() => run(async () => ({
-          phase: 'result', result: await plugin.request('focus.executeClose', { token })
+          phase: 'result', workspace: `${machine} · ${title}`, result: await plugin.request('focus.executeClose', { token })
         }))}>{removing ? (ko ? '체크아웃 폴더 삭제' : 'Delete checkout folder') : stopLabel}</Button>
       ) : item.status === 'seen' && !item.pinned && item.seenAt !== undefined ? (
         <Button variant="ghost" onPress={() => { resetClose(); clearDot(item) }}>

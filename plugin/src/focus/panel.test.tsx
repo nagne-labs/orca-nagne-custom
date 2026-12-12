@@ -217,6 +217,25 @@ test('an idle checkout can be removed only through the dedicated second confirma
   assert.equal(panel.find({ type: 'Button', text: '목록으로' }), null)
 })
 
+test('a blocked checkout names the workspace and Git item without guessing a session failure', async () => {
+  const host = mockHost({ requests: {
+    'focus.list': () => showcase,
+    'focus.reviewClose': () => ({ token: 'first', machine: 'Work', title: 'api', path: '/work/api',
+      count: 0, names: [], checkoutBranch: 'topic' }),
+    'focus.confirmClose': () => ({ token: 'second' }),
+    'focus.executeClose': () => ({ removed: false, total: 0, closed: 0, uncertain: true,
+      issue: { reason: 'untracked', example: 'node_modules' } })
+  } })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  await panel.press({ type: 'IconButton', label: 'Close api · Fix login redirect…' })
+  await panel.press({ type: 'Button', text: 'Remove workspace…' })
+  await panel.press({ type: 'Button', text: 'Delete checkout folder' })
+  assert.equal(panel.find({ type: 'Callout' })?.props.title, 'Work · api')
+  assert.ok(panel.find({ text: /Untracked files blocked removal.*node_modules/ }))
+  assert.equal(panel.find({ text: /active sessions/ }), null)
+  assert.ok(panel.find({ type: 'IconButton', label: 'Dismiss notice' }))
+})
+
 test('a failed review and a partial stop leave the list usable with a dismissible warning', async () => {
   let attempts = 0
   const host = mockHost({ requests: {
