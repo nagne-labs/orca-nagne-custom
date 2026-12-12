@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { closeTarget, createCloser, type CloseTarget } from './close'
+import { closeReply, closeTarget, createCloser, type CloseTarget } from './close'
 import { sourcesFromPs } from './remote'
 
 const target: CloseTarget = {
@@ -7,7 +7,7 @@ const target: CloseTarget = {
   selector: 'identity:api', worktreeId: 'raw', cli: '/orca'
 }
 const pane = (handle: string) => ({
-  handle, ptyId: handle, incarnationId: 'inc', worktreeId: 'raw', tabId: 'tab', leafId: handle,
+  handle, ptyId: handle as string | null, incarnationId: 'inc' as string | null, worktreeId: 'raw', tabId: 'tab', leafId: handle,
   executionHostId: 'local', connected: true, orphaned: false, title: 'build'
 })
 
@@ -52,7 +52,51 @@ test('an idle linked worktree needs both confirmations and uses only non-forced 
   const result = await closer.execute(final.token)
   assert.equal(result.removed, true)
   assert.deepEqual(host.removals, [['worktree', 'rm', '--environment', 'office', '--worktree', 'identity:api']])
-  await assert.rejects(closer.execute(final.token), /expired/)
+  await assert.rejects(closer.execute(final.token), /review/)
+})
+
+const inactive = { ...pane('term_sleep'), ptyId: null, incarnationId: null, agentIdentity: 'claude' }
+
+test('retained panes with no process can be reviewed for removal but never sent terminal.close', async () => {
+  const { host, closer } = checkoutHost()
+  host.rows = [inactive]
+  const first = await closer.review(target.id)
+  assert.equal(first.count, 0)
+  assert.equal(first.inactiveCount, 1)
+  assert.throws(() => closer.confirm(first.token, 'stop'), /review/)
+  const review = await closer.review(target.id)
+  const final = closer.confirm(review.token, 'remove')
+  assert.deepEqual(host.removals, [])
+  assert.deepEqual(await closer.execute(final.token), { total: 0, closed: 0, removed: true, uncertain: false })
+  assert.deepEqual(host.removals, [['worktree', 'rm', '--environment', 'office', '--worktree', 'identity:api']])
+})
+
+test('a sleeping pane waking, moving or disappearing invalidates a removal or stop', async () => {
+  for (const action of ['stop', 'remove'] as const) {
+    for (const next of [[], [pane('term_sleep')], [{ ...inactive, leafId: 'different' }]]) {
+      const { host, closer } = checkoutHost()
+      host.rows = [inactive, pane('term_live')]
+      const review = await closer.review(target.id)
+      assert.equal(review.count, 1)
+      const final = closer.confirm(review.token, action)
+      host.rows = [...next, pane('term_live')]
+      assert.deepEqual(await closeReply(() => closer.execute(final.token)), { blocked: 'terminals' })
+      assert.deepEqual(host.removals, [])
+    }
+  }
+})
+
+test('incomplete process identities, duplicate panes and unsafe checkout details remain blocked', async () => {
+  const { host, closer } = checkoutHost()
+  for (const rows of [[{ ...inactive, ptyId: 'pty' }], [{ ...inactive, incarnationId: 'inc' }],
+    [{ ...inactive, incarnationId: undefined }], [inactive, { ...inactive, handle: 'term_other' }]]) {
+    host.rows = rows as typeof host.rows
+    assert.deepEqual(await closeReply(() => closer.review(target.id)), { blocked: 'terminals' })
+  }
+  host.rows = [inactive]
+  host.worktree.isMainWorktree = true
+  assert.deepEqual(await closeReply(() => closer.review(target.id)), { blocked: 'checkout' })
+  assert.deepEqual(host.removals, [])
 })
 
 test('main, replacement checkout, host changes, unsafe branch policy or new sessions block deletion', async () => {
@@ -69,7 +113,7 @@ test('main, replacement checkout, host changes, unsafe branch policy or new sess
     if (reason === 'terminal') host.rows.push(pane('term_new'))
     if (reason === 'path') host.worktree.path = '/work/other'
     if (reason === 'head') host.worktree.head = 'new'
-    await assert.rejects(closer.execute(final.token), /expired/)
+    await assert.rejects(closer.execute(final.token), reason === 'terminal' ? /terminals/ : /checkout/)
     assert.deepEqual(host.removals, [])
   }
 })
@@ -147,15 +191,15 @@ test('terminal stops require two different single-use confirmations and close ex
   const first = await closer.review(target.id)
   assert.equal(first.count, 2)
   assert.equal(first.machine, 'Work')
-  await assert.rejects(closer.execute(first.token), /expired/)
+  await assert.rejects(closer.execute(first.token), /review/)
   const final = closer.confirm(first.token, 'stop')
   assert.notEqual(final.token, first.token)
   assert.deepEqual(stops(), [])
   const result = closer.execute(final.token)
-  await assert.rejects(closer.execute(final.token), /expired/)
+  await assert.rejects(closer.execute(final.token), /review/)
   assert.deepEqual(await result, { closed: 2, total: 2, uncertain: false })
   assert.deepEqual(stops(), ['term_a', 'term_b'])
-  await assert.rejects(closer.execute(final.token), /expired/)
+  await assert.rejects(closer.execute(final.token), /review/)
 })
 
 test('cancel, expiry, host change, replacement PTY or a new pane invalidate approval', async () => {
@@ -170,7 +214,8 @@ test('cancel, expiry, host change, replacement PTY or a new pane invalidate appr
     if (reason === 'added') host.rows.push(pane('term_c'))
     if (reason === 'truncated') host.truncated = true
     if (reason === 'orphaned') host.rows[0]!.orphaned = true
-    await assert.rejects(closer.execute(final.token), /expired/)
+    const blocked = reason === 'timeout' ? 'expired' : reason === 'cancel' ? 'review' : reason === 'host' ? 'target' : 'terminals'
+    assert.deepEqual(await closeReply(() => closer.execute(final.token)), { blocked })
     assert.deepEqual(stops(), [])
   }
 })
@@ -180,7 +225,7 @@ test('missing, ambiguous and cross-workspace terminals are refused before review
     [{ ...pane('term_a'), connected: false }], [{ ...pane('term_a'), incarnationId: '' }]]) {
     const { host, closer, stops } = setup()
     host.rows = rows
-    await assert.rejects(closer.review(target.id), /expired/)
+    await assert.rejects(closer.review(target.id), /terminals/)
     assert.deepEqual(stops(), [])
   }
 })

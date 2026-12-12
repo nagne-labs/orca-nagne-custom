@@ -1,12 +1,12 @@
 import { atom, Button, Callout, env, IconButton, plugin, read, Row, set, Spinner, Stack, Text } from 'orca'
-import type { CloseAction, CloseResult, CloseReview, RemovalIssue } from '../protocol'
+import type { CloseAction, CloseBlock, CloseResult, CloseReview, RemovalIssue } from '../protocol'
 import type { FocusItem } from './model'
 
 type Flow =
   | { phase: 'busy' }
   | { phase: 'review' | 'final'; review: CloseReview; item: FocusItem; action?: CloseAction }
   | { phase: 'result'; result: CloseResult; workspace: string }
-  | { phase: 'error' }
+  | { phase: 'error'; reason: CloseBlock; workspace?: string }
 
 // Transient by design. Reopening the panel never restores a destructive confirmation.
 const flow = atom<Flow | null>(null)
@@ -40,7 +40,7 @@ async function run(action: () => Promise<Flow>): Promise<void> {
       dismissTimer = setTimeout(() => { if (id === request) resetClose() }, 3000)
     }
   } catch {
-    if (id === request) set(flow, { phase: 'error' })
+    if (id === request) set(flow, { phase: 'error', reason: 'connection' })
   }
 }
 
@@ -48,7 +48,11 @@ export function reviewClose(item: FocusItem): void {
   const current = read(flow)
   if (current && current.phase !== 'error' && current.phase !== 'result') return
   if (current) resetClose()
-  void run(async () => ({ phase: 'review', item, review: await plugin.request('focus.reviewClose', { id: item.id }) }))
+  void run(async () => {
+    const review = await plugin.request('focus.reviewClose', { id: item.id })
+    return 'blocked' in review ? { phase: 'error', reason: review.blocked, workspace: item.title }
+      : { phase: 'review', item, review }
+  })
 }
 
 function succeeded(result: CloseResult): boolean {
@@ -74,14 +78,28 @@ const removalHelp: Record<RemovalIssue['reason'], { ko: string; en: string }> = 
   replaced: { ko: '같은 경로에 다른 작업공간이 있습니다. 새로고침 후 대상을 확인하세요.', en: 'A different checkout now occupies this path. Refresh and check the target.' }
 }
 
+const blockedHelp: Record<CloseBlock, { ko: string; en: string }> = {
+  expired: { ko: '확인 시간 60초가 지났습니다. ×를 눌러 다시 확인하세요.',
+    en: 'The 60-second review expired. Select × to review again.' },
+  review: { ko: '이 확인 요청은 더 이상 유효하지 않습니다. ×를 눌러 처음부터 확인하세요.',
+    en: 'This review is no longer active. Select × to start a new review.' },
+  target: { ko: '작업공간이 변경됐거나 목록에서 사라졌습니다. 기기와 경로를 확인하세요.',
+    en: 'The workspace changed or left the list. Check the computer and path.' },
+  checkout: { ko: 'Git 체크아웃을 확인하지 못했습니다. 경로와 브랜치를 확인하세요. 기본 작업공간과 main은 삭제할 수 없습니다.',
+    en: 'Could not verify the Git checkout. Check the path and branch. The primary checkout and main are protected.' },
+  terminals: { ko: '터미널 구성이 바뀌었거나 실행 상태를 확인하지 못했습니다. 해당 작업공간의 탭을 확인하세요.',
+    en: 'Terminals changed or their running state could not be verified. Check the workspace tabs.' },
+  connection: { ko: 'Orca에서 응답을 확인하지 못했습니다. 기기 연결과 작업공간 상태를 확인하세요.',
+    en: 'Orca did not confirm the request. Check the connection and workspace state.' }
+}
+
 /** Finishing a request always returns to the list. Only successes fade automatically. */
 export function closeNotice() {
   const current = read(flow)
   if (current?.phase !== 'result' && current?.phase !== 'error') return null
   const ko = env.locale.toLowerCase().startsWith('ko')
-  let title = ko ? '요청을 중단했습니다' : 'Request interrupted'
-  let detail = ko ? '대상을 확인할 수 없거나 요청이 만료됐습니다. 새로고침 후 다시 확인하세요.'
-    : 'The workspace could not be verified or the review expired. Refresh and check again.'
+  let title = current.workspace || (ko ? '요청을 중단했습니다' : 'Request interrupted')
+  let detail = current.phase === 'error' ? blockedHelp[current.reason][ko ? 'ko' : 'en'] : ''
   if (current.phase === 'result') {
     const { closed, total, removed, issue } = current.result
     const stopped = ko ? `터미널 ${total}개 중 ${closed}개 종료 확인` : `${closed} of ${total} terminals stopped`
@@ -122,6 +140,7 @@ export function closeScreen(clearDot: (item: FocusItem) => void) {
       : (ko ? '2/2 · 최종 종료 확인' : '2/2 · Confirm stop')
   const confirm = (action: CloseAction) => run(async () => {
     const next = await plugin.request('focus.confirmClose', { token, action })
+    if ('blocked' in next) return { phase: 'error', reason: next.blocked, workspace: `${machine} · ${title}` }
     return { phase: 'final', action, item, review: { ...review, token: next.token } }
   })
   const stopLabel = ko ? `터미널 ${count}개 종료` : `Stop ${count} terminal${count === 1 ? '' : 's'}`
@@ -141,6 +160,10 @@ export function closeScreen(clearDot: (item: FocusItem) => void) {
           : (ko ? '이 작업공간의 터미널을 모두 종료합니다. 파일과 다른 작업공간은 유지됩니다.'
             : 'Close all terminals in this workspace. Files and other workspaces are preserved.')}
       </Callout>
+      {review.inactiveCount && (removing || (!final && checkoutBranch !== undefined)) ? (
+        <Text size="xs">{ko ? `실행이 끝난 탭 ${review.inactiveCount}개도 작업공간과 함께 사라집니다.`
+          : `Removing this workspace also removes its inactive tabs (${review.inactiveCount}).`}</Text>
+      ) : null}
       {names.map((name, i) => <Text key={i} size="xs" truncate>{name}</Text>)}
       {count > names.length ? <Text size="xs" muted>{`+${count - names.length}`}</Text> : null}
       <Row gap="sm" wrap>
@@ -160,9 +183,12 @@ export function closeScreen(clearDot: (item: FocusItem) => void) {
         </Text>
       ) : null}
       {final ? (
-        <Button tone="danger" onPress={() => run(async () => ({
-          phase: 'result', workspace: `${machine} · ${title}`, result: await plugin.request('focus.executeClose', { token })
-        }))}>{removing ? (ko ? '체크아웃 폴더 삭제' : 'Delete checkout folder') : stopLabel}</Button>
+        <Button tone="danger" onPress={() => run(async () => {
+          const result = await plugin.request('focus.executeClose', { token })
+          const workspace = `${machine} · ${title}`
+          return 'blocked' in result ? { phase: 'error', reason: result.blocked, workspace }
+            : { phase: 'result', workspace, result }
+        })}>{removing ? (ko ? '체크아웃 폴더 삭제' : 'Delete checkout folder') : stopLabel}</Button>
       ) : item.status === 'seen' && !item.pinned && item.seenAt !== undefined ? (
         <Button variant="ghost" onPress={() => { resetClose(); clearDot(item) }}>
           {ko ? '종료하지 않고 회색 점만 지우기' : 'Clear dot only and keep running'}

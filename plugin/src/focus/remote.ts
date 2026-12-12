@@ -4,8 +4,8 @@
 // when `workspace.list` and `workspace.open` handle paired hosts everywhere. Navigation always
 // targets this desktop. Explicit terminal stops are handled separately in close.ts.
 import { execFile } from 'node:child_process'
-import { inventory, readPairedActivity, revealOnDesktop, showOnDesktop, type DesktopReveal } from './desktop'
-import type { AgentRow, EnvMeta, Source, WorkspaceRow } from './model'
+import { inventory, readLocalTerminals, readPairedActivity, revealOnDesktop, showOnDesktop, type DesktopReveal } from './desktop'
+import { LOCAL_ENV, type AgentRow, type EnvMeta, type Source, type WorkspaceRow } from './model'
 
 /** Keep the owner's raw id in the worker. The panel and stored pins use the stable CLI selector. */
 export type PairedSource = Source
@@ -257,7 +257,11 @@ export const runCli: CliRun = (cli, args) =>
   })
 
 type Terminal = {
+  ptyId?: string | null
+  incarnationId?: string | null
   worktreeId?: string
+  executionHostId?: string
+  paneKey?: string
   handle?: string
   tabId?: string
   leafId?: string | null
@@ -266,6 +270,55 @@ type Terminal = {
   agentIdentity?: string
   lastOutputAt?: number
   title?: string
+}
+
+function preferredTerminal(agents: readonly AgentRow[]) {
+  const agent = agents.find((a) => a.state === 'waiting' || a.state === 'blocked') ??
+    agents.find((a) => a.state === 'working') ?? agents[0]
+  return agent?.terminalId
+}
+
+/** Orca can retain a pane and handle after stopping its process. Missing fields are ambiguous. */
+export function processless(t: Terminal): boolean {
+  return t.ptyId === null && t.incarnationId === null && t.connected === true && t.orphaned === false &&
+    t.executionHostId === 'local' && !!t.handle && /^term_[a-z0-9-]+$/i.test(t.handle) && !!t.tabId && !!t.leafId
+}
+
+/** Resolve live panes at click time. Never send input or a wake request to a sleeping agent. */
+export async function resolveTerminal(source: Source, cli: string, run: CliRun, current: () => boolean) {
+  const { env, ws, worktreeId } = source
+  const local = env === LOCAL_ENV
+  const selector = local ? ws.id : selectorOf(env, ws.id)
+  if (ws.hostId !== (local ? 'local' : `runtime:${encodeURIComponent(env)}`) || !current()) return
+  const scope = ['--environment', env, '--worktree', selector]
+  const native = local && run === runCli ? readLocalTerminals(selector) : undefined
+  const result = await (native ?? run(cli, ['terminal', 'list', ...scope])) as {
+    terminals?: Terminal[]; totalCount?: number; truncated?: boolean
+  }
+  if (!current()) return
+  if (!Array.isArray(result?.terminals) || result.terminals.some((t) =>
+    !t.worktreeId || (worktreeId && t.worktreeId !== worktreeId) || t.executionHostId !== 'local')) {
+    throw new Error('The workspace changed. Refresh Focus and try again.')
+  }
+  const panes = result.terminals.filter((t) => t.connected && !t.orphaned && t.ptyId && t.handle && t.tabId)
+  const preferred = preferredTerminal(source.agents)
+  if (panes.length) return panes.find((t) => t.handle === preferred) ?? panes[0]
+
+  // Require a complete inventory with no processes, then verify the checkout before creating.
+  if (source.bot || ws.kind !== 'worktree' || !ws.path || !selector.startsWith('identity:') ||
+      result.truncated !== false || result.totalCount !== result.terminals.length ||
+      !result.terminals.every(processless)) return
+  const { worktree } = await run(cli, ['worktree', 'show', ...scope]) as { worktree?: {
+    id?: string; identity?: { key?: string }; hostId?: string; path?: string; git?: { path?: string }; isArchived?: boolean
+  } }
+  if (!current() || !worktree?.id || (worktreeId && worktree.id !== worktreeId) || worktree.hostId !== 'local' ||
+      !worktree.identity?.key || `identity:${worktree.identity.key}` !== selector ||
+      worktree.path !== ws.path || worktree.git?.path !== ws.path || worktree.isArchived !== false) return
+  const { terminal } = await run(cli, ['terminal', 'create', ...scope]) as { terminal?: Terminal }
+  if (!current() || !terminal?.handle || !/^term_[a-z0-9-]+$/i.test(terminal.handle) ||
+      terminal.executionHostId !== 'local' || terminal.worktreeId !== worktree.id || !terminal.ptyId ||
+      result.terminals.some((t) => t.handle === terminal.handle || t.tabId === terminal.tabId)) return
+  return terminal
 }
 
 export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun = runCli, reveal: DesktopReveal = revealOnDesktop): RemoteSource {
@@ -300,28 +353,16 @@ export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun =
       return { envs, sources }
     },
     async open(source, override, current) {
-      const { env, ws, worktreeId, agents } = source
+      const { env, ws, worktreeId } = source
       if (!worktreeId || ws.hostId !== `runtime:${encodeURIComponent(env)}` || !current()) return false
-      // Pane keys in worktree ps can outlive the tab. Resolve the current ids only on a click.
-      const result = await run(override || defaultCli, [
-        'terminal', 'list', '--environment', env, '--worktree', selectorOf(env, ws.id)
-      ]) as { terminals?: Terminal[] }
-      if (!current()) return false
-      if (!Array.isArray(result?.terminals) || result.terminals.some((t) => t.worktreeId !== worktreeId)) {
-        throw new Error('The workspace changed. Refresh Focus and try again.')
-      }
-      const panes = result.terminals.filter((t) => !t.orphaned && t.tabId && t.tabId.length <= 128)
-      const agent = agents.find((a) => a.state === 'waiting' || a.state === 'blocked') ??
-        agents.find((a) => a.state === 'working') ?? agents[0]
-      const pane = (agent?.terminalId && panes.find((t) => t.handle === agent.terminalId)) ||
-        panes.find((t) => t.connected) || panes[0]
-      // A quiet workspace may have no tab. Orca 1.4 activates the workspace first and ignores
-      // unknown tabs. Use a non-UUID with no leaf so Orca chooses the initial surface itself.
+      const pane = await resolveTerminal(source, override || defaultCli, run, current)
+      if (!current() || !pane?.tabId || pane.tabId.length > 128) return false
+      const leafId = pane.leafId ?? (pane.paneKey?.startsWith(`${pane.tabId}:`) ? pane.paneKey.slice(pane.tabId.length + 1) : null)
       return reveal({
         executionHostId: ws.hostId,
         worktreeId,
-        tabId: pane?.tabId ?? 'focus:workspace-only',
-        ...(pane?.leafId && pane.leafId.length <= 128 ? { leafId: pane.leafId } : {})
+        tabId: pane.tabId,
+        ...(leafId && leafId.length <= 128 ? { leafId } : {})
       })
     },
     async showPanel(override) {

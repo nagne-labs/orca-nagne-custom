@@ -93,6 +93,7 @@ const LABELS = {
     refresh: 'Refresh',
     loading: 'Loading…',
     loadingPaired: 'Loading paired computers…',
+    openFailed: 'Could not activate this workspace. Refresh Focus and try again.',
     failed: 'Something went wrong'
   },
   ko: {
@@ -134,6 +135,7 @@ const LABELS = {
     refresh: '새로고침',
     loading: '불러오는 중…',
     loadingPaired: '연결된 기기를 불러오는 중…',
+    openFailed: '작업공간을 활성화하지 못했어요. Focus를 새로고침한 뒤 다시 눌러 주세요.',
     failed: '문제가 생겼어요'
   }
 }
@@ -218,9 +220,14 @@ async function load(refresh: boolean, retries = RETRIES): Promise<void> {
 }
 
 let stopped = false
+let openRequest = 0
 
 function open(item: FocusItem): void {
-  void plugin.request('focus.open', { id: item.id }).then(() => set(failure, null), fail)
+  const request = ++openRequest
+  void plugin.request('focus.open', { id: item.id }).then(
+    ({ opened }) => { if (request === openRequest) set(failure, opened ? null : t().openFailed) },
+    (error) => { if (request === openRequest) fail(error) }
+  )
 }
 
 /** Which section's name is being edited (its environment id), and the text typed so far. */
@@ -255,6 +262,7 @@ export function setup(ctx: Pick<PanelContext, 'subscriptions'>): void {
   ctx.subscriptions.push({
     dispose: () => {
       stopped = true
+      openRequest++
       lookup++
       resetClose()
     }
