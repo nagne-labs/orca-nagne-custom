@@ -448,6 +448,39 @@ test('open asks Orca to show the workspace', async () => {
   assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: 'ws-1' })
 })
 
+test('concurrent clicks on a closed local checkout open one shell and a later click reuses it', async () => {
+  const id = 'identity:wt2:local:test'
+  const path = '/work/api/test'
+  const calls: string[][] = []
+  const terminal = { worktreeId: 'raw', handle: 'term_new', tabId: 'new', ptyId: 'pty', executionHostId: 'local', connected: true }
+  let exists = false
+  const host = await start({
+    workspaces: list(row('inactive', false, { id, path, status: { state: 'inactive', terminalCount: 0, unread: false, lastActivityAt: LAST } })),
+    settings: { orcaCli: '/bin/custom-orca', pairedEnvironments: false },
+    terminalCli: async (cli, args) => {
+      assert.equal(cli, '/bin/custom-orca')
+      calls.push(args)
+      if (args[1] === 'list') return { terminals: exists ? [terminal] : [], totalCount: Number(exists), truncated: false }
+      if (args[1] === 'show') return { worktree: { id: 'raw', identity: { key: 'wt2:local:test' },
+        hostId: 'local', path, isArchived: false, git: { path } } }
+      exists = true
+      return { terminal }
+    }
+  })
+  host.respond('terminal.focus', { focused: true })
+  await fresh()
+  assert.deepEqual(calls, [])
+  const click = () => worker!.request('focus.open', { id })
+  assert.deepEqual(await Promise.all([click(), click()]), [{ opened: true }, { opened: true }])
+  assert.deepEqual(host.callsOf('terminal.focus'), [{ terminalId: 'term_new' }])
+  host.respond('terminal.focus', { focused: false })
+  assert.deepEqual(await click(), { opened: false })
+  const scope = ['--environment', 'local', '--worktree', id]
+  assert.deepEqual(calls, [['terminal', 'list', ...scope], ['worktree', 'show', ...scope],
+    ['terminal', 'create', ...scope], ['terminal', 'list', ...scope]])
+  assert.deepEqual(host.callsOf('workspace.open'), [])
+})
+
 test('quiet workspaces of a project hidden in the sidebar are left out', async () => {
   await start({
     workspaces: list(row('inactive', false), row('inactive', false, { id: 'ws-2', projectId: 'p-secret', project: 'secret' })),
@@ -530,13 +563,16 @@ test('the worker resolves close targets from local and paired rows and leaves bo
   const snap = await fresh()
   assert.ok(snap.environments[0]!.active[0]!.canClose)
   assert.ok(snap.environments[1]!.active[0]!.canClose)
-  await assert.rejects(worker!.request('focus.reviewClose', { id: 'folder:chat' }), /expired/)
+  assert.deepEqual(await worker!.request('focus.reviewClose', { id: 'folder:chat' }), { blocked: 'target' })
   const home = await worker!.request('focus.reviewClose', { id: 'identity:local-project' })
+  assert.ok('token' in home)
   await worker!.request('focus.cancelClose', { token: home.token })
   assert.equal(calls[0]![3], 'local')
   const id = snap.environments[1]!.active[0]!.id
   const work = await worker!.request('focus.reviewClose', { id })
+  assert.ok('token' in work)
   const final = await worker!.request('focus.confirmClose', { token: work.token, action: 'stop' })
+  assert.ok('token' in final)
   assert.equal(calls.length, 2)
   assert.deepEqual(await worker!.request('focus.executeClose', final), { closed: 1, total: 1, uncertain: false })
   assert.deepEqual(calls.at(-1), ['terminal', 'close', '--environment', 'e-work', '--terminal', 'term_office'])
@@ -700,7 +736,8 @@ test('a paired worktree reveals the current terminal on this desktop without act
     cli.push(args)
     if (args[0] === 'environment') return { environments: [{ id: 'e-work', name: 'orca-Work' }] }
     if (args[0] === 'worktree' && args[1] === 'ps') return psResult
-    return { terminals: [{ worktreeId: psResult.worktrees[2]!.worktreeId, tabId: 'tab', leafId: 'pane' }] }
+    return { terminals: [{ worktreeId: psResult.worktrees[2]!.worktreeId, tabId: 'tab', leafId: 'pane',
+      handle: 'term_1', connected: true, ptyId: 'pty', executionHostId: 'local' }] }
   }, async (target) => {
     targets.push(target)
     return true

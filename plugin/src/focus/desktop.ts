@@ -12,7 +12,9 @@ export type DesktopReveal = (target: RevealTarget) => Promise<boolean>
 type DesktopClient = {
   call(method: 'terminal.reveal', target: RevealTarget): Promise<{ result?: { reveal?: { navigated?: boolean } } }>
   call(method: 'worktree.ps', target: { limit: number }): Promise<{ result: unknown }>
-  call(method: 'terminal.list', target: { limit: number; includeVisualLayouts: false }): Promise<{ result: unknown }>
+  call(method: 'terminal.list', target: {
+    limit: number; includeVisualLayouts: false; worktree?: string; includePreview?: false
+  }): Promise<{ result: unknown }>
   call(method: 'plugins.open', target: { pluginKey: string; panelId: string }): Promise<unknown>
 }
 type ClientModule = {
@@ -84,6 +86,14 @@ function readActivity(client: DesktopClient) {
 
 export async function readDesktopActivity(): Promise<unknown> {
   return readActivity(desktop(1500))
+}
+
+/** The plugin host's id-only list cannot distinguish a sleeping agent pane from a live shell. */
+export function readLocalTerminals(worktree: string): Promise<unknown> | undefined {
+  if (!desktopClientPath(process.execPath, process.platform)) return
+  return desktop(3000).call('terminal.list', {
+    worktree, limit: 500, includeVisualLayouts: false, includePreview: false
+  }).then((r) => r.result)
 }
 
 /** Use the bundled CLI's own saved-environment lookup, exactly as its entry point does.

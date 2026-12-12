@@ -33,8 +33,11 @@ import {
 } from './model'
 import { hostname } from 'node:os'
 import { DEFAULT_MASCOTS, mascotByName, parseMascots, type AvatarSource } from './avatar'
-import { localActivityFromPs, selectorOf, type CliRun, type PairedSource, type RemoteRead, type RemoteSource } from './remote'
-import { closeTarget, createCloser, type CloseTarget } from './close'
+import {
+  localActivityFromPs, resolveCli, resolveTerminal, runCli, selectorOf,
+  type CliRun, type PairedSource, type RemoteRead, type RemoteSource
+} from './remote'
+import { closeReply, closeTarget, createCloser, type CloseTarget } from './close'
 import '../protocol'
 
 function thisMachine(): string {
@@ -204,7 +207,9 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
   let focused: string | null | undefined
   let remote: RemoteRead = NO_REMOTE
   let listedPaired = new Set<string>()
-  let navigation = 0
+  let byId = new Map<string, Source>()
+  let navigation: string | undefined
+  const opening = new Map<string, Promise<boolean>>()
   let remoteRead = false
   let remoteRunning: Promise<void> | null = null
   const readingHosts = new Set<string>()
@@ -417,7 +422,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
 
     if (loadingPaired) next.loadingPaired = true
     const items = allItems(next)
-    const byId = new Map(sources.map((s) => [s.ws.id, s]))
+    byId = new Map(sources.map((s) => [s.ws.id, s]))
     const names = new Map(next.environments.map((s) => [s.id, s.name]))
     closeTargets.clear()
     for (const item of [...items, ...overflow]) {
@@ -495,7 +500,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     const source = remote.sources.find((s) => s.env === item.env && s.ws.id === item.id)
     if (!source?.worktreeId) return null
     const qualified = `${source.ws.hostId}|${source.worktreeId}`
-    if (listedPaired.has(qualified)) return qualified
+    if (listedPaired.has(qualified) && (source.ws.status?.terminalCount || !deps.remote?.open)) return qualified
     return deps.remote?.open ? source : null
   }
 
@@ -530,16 +535,40 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     )
   }
 
-  /** Panel and shortcut clicks share the same navigation and completion rules. */
-  async function openRow(item: FocusItem): Promise<boolean> {
-    const request = ++navigation
-    const current = () => navigation === request
+  async function openLocal(workspaceId: string, current: () => boolean): Promise<boolean> {
+    // On a cold click the panel may still be showing a saved snapshot.
+    const source = byId.get(workspaceId) ?? (await localSources()).find((s) => s.ws.id === workspaceId)
+    if (!current() || !source) return false
+    if (source.bot || source.ws.kind !== 'worktree' || source.ws.hostId !== 'local') {
+      return (await orca.host.call('workspace.open', { workspaceId })).opened
+    }
+    const cli = (await readSettings(orca)).orcaCli || resolveCli()
+    const terminalId = (await resolveTerminal(source, cli, deps.terminalCli ?? runCli, current))?.handle
+    if (!current() || !terminalId) return false
+    return (await orca.host.call('terminal.focus', { terminalId })).focused
+  }
+
+  /** Share one lookup and creation across double clicks, including status bar shortcuts. */
+  function openRow(item: FocusItem): Promise<boolean> {
+    navigation = item.id
+    const pending = opening.get(item.id)
+    if (pending) return pending
+    const task = navigate(item).finally(() => opening.delete(item.id))
+    opening.set(item.id, task)
+    return task
+  }
+
+  async function navigate(item: FocusItem): Promise<boolean> {
+    const current = () => !disposed && navigation === item.id
     // A cached panel can be clickable before the worker finishes its first paired read.
     if (!remoteRead && item.env !== LOCAL_ENV && !selectorOf(item.env, item.id).startsWith('folder:')) await readRemote()
     const target = destination(item)
     if (!current() || target === null) return false
     if (typeof target === 'string') {
-      await orca.host.call('workspace.open', { workspaceId: target })
+      const opened = item.env === LOCAL_ENV && target.startsWith('identity:')
+        ? await openLocal(target, current)
+        : (await orca.host.call('workspace.open', { workspaceId: target })).opened
+      if (!current() || !opened) return false
     } else {
       const settings = await readSettings(orca)
       if (!settings.pairedEnvironments || !current()) return false
@@ -548,6 +577,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
         return false
       })
       if (!current() || !opened) return false
+      if (!target.ws.status?.terminalCount) checkedAt.delete(item.env)
     }
     if (item.env !== LOCAL_ENV && current()) {
       focused = item.id
@@ -673,15 +703,15 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     if (seen[id] === seenAt && !pins.includes(id)) pendingDismissals.set(id, seenAt)
     return refresh()
   })
-  orca.panels.handle('focus.reviewClose', async ({ id }) => closer.review(id))
-  orca.panels.handle('focus.confirmClose', async ({ token, action }) => closer.confirm(token, action))
+  orca.panels.handle('focus.reviewClose', ({ id }) => closeReply(() => closer.review(id)))
+  orca.panels.handle('focus.confirmClose', ({ token, action }) => closeReply(() => closer.confirm(token, action)))
   orca.panels.handle('focus.cancelClose', async ({ token }) => {
     closer.cancel(token)
     return null
   })
   orca.panels.handle('focus.executeClose', async ({ token }) => {
     try {
-      return await closer.execute(token)
+      return await closeReply(() => closer.execute(token))
     } finally {
       // Even an interrupted multi-pane close may have stopped a process.
       soon()
@@ -723,7 +753,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     dispose() {
       disposed = true
       closeTargets.clear()
-      navigation++
+      navigation = undefined
       clearInterval(heartbeat)
       if (timer) clearTimeout(timer)
       for (const s of subscriptions) s.dispose()

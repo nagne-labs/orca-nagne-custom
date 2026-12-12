@@ -1,9 +1,9 @@
 // Only a confirmed, live set of terminal handles may be stopped. The panel supplies a
 // workspace id once, then opaque tokens. It never chooses the host, CLI, path or handles.
 import { randomUUID } from 'node:crypto'
-import type { CloseAction, CloseResult, CloseReview, RemovalIssue } from '../protocol'
+import type { CloseAction, CloseBlock, CloseReply, CloseResult, CloseReview, RemovalIssue } from '../protocol'
 import { LOCAL_ENV, type Source } from './model'
-import { resolveCli, runCli, selectorOf, type CliRun } from './remote'
+import { processless, resolveCli, runCli, selectorOf, type CliRun } from './remote'
 
 export type CloseTarget = {
   id: string
@@ -34,15 +34,27 @@ export function closeTarget(source: Source, machine: string, title: string, cli:
 }
 
 type Pane = {
-  handle: string; ptyId: string; incarnationId: string; tabId: string; leafId: string
+  handle: string; ptyId: string | null; incarnationId: string | null; tabId: string; leafId: string; agentIdentity?: string
   worktreeId: string; executionHostId: string; orphaned: boolean; connected: boolean; title?: string
 }
 type Session = {
   target: CloseTarget; token: string; phase: 'review' | 'final'; expires: number
   checkout?: string; action?: CloseAction
   panes: { handle: string; identity: string; name: string }[]
+  inactive: string[]
 }
-const changed = () => new Error('Terminal selection changed or expired. Review the workspace again.')
+class Blocked extends Error {
+  constructor(readonly reason: CloseBlock) { super(reason) }
+}
+
+/** Return only known validation reasons through the bridge, never raw CLI output. */
+export async function closeReply<T>(action: () => T | Promise<T>): Promise<CloseReply<T>> {
+  try {
+    return await action()
+  } catch (error) {
+    return { blocked: error instanceof Blocked ? error.reason : 'connection' }
+  }
+}
 
 /** Orca may return Git porcelain instead of its generic refusal. Interpret only the
  * diagnostic after the reviewed path. Never forward whole CLI errors or retry removal. */
@@ -86,59 +98,84 @@ async function checkoutStamp(target: CloseTarget, run: CliRun): Promise<string> 
       ws.path !== target.path || ws.git?.path !== ws.path || ws.isArchived !== false ||
       ws.isMainWorktree !== false || ws.git.isMainWorktree !== false || protectedBranch(branch) ||
       typeof ws.branch !== 'string' || typeof ws.git.branch !== 'string' ||
-      branch !== target.checkoutBranch || branchName(ws.git.branch) !== branch) throw changed()
+      branch !== target.checkoutBranch || branchName(ws.git.branch) !== branch) throw new Blocked('checkout')
   return JSON.stringify([runtime.runtimeId, ws.instanceId, ws.id, ws.path, branch, ws.head])
 }
 
-async function list(target: CloseTarget, run: CliRun): Promise<Session['panes']> {
+type Inventory = Pick<Session, 'panes' | 'inactive'>
+
+async function list(target: CloseTarget, run: CliRun): Promise<Inventory> {
   const result = await run(target.cli, ['terminal', 'list', '--environment', target.env,
     '--worktree', target.selector, '--limit', '500']) as { terminals?: Pane[]; totalCount?: number; truncated?: boolean }
   const rows = result?.terminals
-  if (!Array.isArray(rows) || result.truncated !== false || rows.length !== result.totalCount) throw changed()
+  if (!Array.isArray(rows) || result.truncated !== false || rows.length !== result.totalCount) throw new Blocked('terminals')
   const handles = new Set<string>()
-  const panes = rows.map((row) => {
+  const keys = new Set<string>()
+  const panes: Session['panes'] = []
+  const inactive: string[] = []
+  for (const row of rows) {
     if (!row || row.worktreeId !== target.worktreeId || row.executionHostId !== 'local' ||
         row.orphaned !== false || row.connected !== true || !/^term_[a-z0-9-]+$/i.test(row.handle) ||
-        handles.has(row.handle) || !row.ptyId || !row.incarnationId || !row.tabId || !row.leafId) throw changed()
+        handles.has(row.handle) || !row.tabId || !row.leafId) throw new Blocked('terminals')
+    const key = JSON.stringify([row.tabId, row.leafId])
+    if (keys.has(key)) throw new Blocked('terminals')
+    keys.add(key)
     handles.add(row.handle)
+    // Sleeping panes stay in the reviewed set, but have no process to stop.
+    if (processless(row)) {
+      inactive.push(JSON.stringify([row.handle, key, row.agentIdentity]))
+      continue
+    }
+    if (!row.ptyId || !row.incarnationId) throw new Blocked('terminals')
     const identity = JSON.stringify([row.handle, row.incarnationId, row.ptyId, row.tabId, row.leafId])
-    return { handle: row.handle, identity, name: row.title?.trim().slice(0, 80) || 'Terminal' }
-  })
-  return panes.sort((a, b) => a.handle.localeCompare(b.handle))
+    panes.push({ handle: row.handle, identity, name: row.title?.trim().slice(0, 80) || 'Terminal' })
+  }
+  return { panes: panes.sort((a, b) => a.handle.localeCompare(b.handle)), inactive: inactive.sort() }
+}
+
+function checkPanes(s: Session, live: Inventory, closed: number): void {
+  if (live.inactive.length !== s.inactive.length || live.inactive.some((key, i) => key !== s.inactive[i]) ||
+      live.panes.length !== s.panes.length - closed ||
+      live.panes.some((p, i) => p.identity !== s.panes[i + closed]?.identity)) throw new Blocked('terminals')
 }
 
 export function createCloser(lookup: (id: string) => CloseTarget | undefined, now: () => number, run = runCli) {
   let session: Session | undefined
   let busy = false
   function check(s: Session): void {
-    if (now() >= s.expires || JSON.stringify(lookup(s.target.id)) !== JSON.stringify(s.target)) throw changed()
+    if (now() >= s.expires) throw new Blocked('expired')
+    if (JSON.stringify(lookup(s.target.id)) !== JSON.stringify(s.target)) throw new Blocked('target')
   }
   function take(token: string, phase: Session['phase']): Session {
     const s = session
-    if (!s || s.token !== token || s.phase !== phase || busy) throw changed()
+    if (!s || s.token !== token || s.phase !== phase || busy) throw new Blocked('review')
     session = undefined
     check(s)
     return s
   }
   return {
     async review(id: string): Promise<CloseReview> {
-      if (busy) throw changed()
+      if (busy) throw new Blocked('review')
       session = undefined
       const target = lookup(id)
-      if (!target) throw changed()
+      if (!target) throw new Blocked('target')
       busy = true
       try {
-        const [panes, checkout] = await Promise.all([
+        const [{ panes, inactive }, stamp] = await Promise.all([
           list(target, run),
-          target.checkoutBranch !== undefined ? checkoutStamp(target, run).catch(() => undefined) : undefined
+          target.checkoutBranch !== undefined ? checkoutStamp(target, run).catch((error) =>
+            error instanceof Blocked ? error : new Blocked('connection')) : undefined
         ])
-        if (!panes.length && !checkout) throw changed()
+        if (!panes.length && stamp instanceof Blocked) throw stamp
+        const checkout = typeof stamp === 'string' ? stamp : undefined
+        if (!panes.length && !checkout) throw new Blocked('terminals')
         const token = randomUUID()
-        const s: Session = { target, panes, checkout, token, phase: 'review', expires: now() + 60_000 }
+        const s: Session = { target, panes, inactive, checkout, token, phase: 'review', expires: now() + 60_000 }
         check(s)
         session = s
         const { machine, title, path } = target
         return { token, machine, title, path, count: panes.length, names: panes.slice(0, 3).map((p) => p.name),
+          ...(inactive.length ? { inactiveCount: inactive.length } : {}),
           ...(checkout ? { checkoutBranch: target.checkoutBranch } : {}) }
       } finally {
         busy = false
@@ -149,7 +186,7 @@ export function createCloser(lookup: (id: string) => CloseTarget | undefined, no
     },
     confirm(token: string, action: CloseAction) {
       const s = take(token, 'review')
-      if (action === 'remove' ? !s.checkout : action !== 'stop' || !s.panes.length) throw changed()
+      if (action === 'remove' ? !s.checkout : action !== 'stop' || !s.panes.length) throw new Blocked('review')
       session = { ...s, action, phase: 'final', token: randomUUID() }
       return { token: session.token }
     },
@@ -163,8 +200,8 @@ export function createCloser(lookup: (id: string) => CloseTarget | undefined, no
         if (s.action === 'remove') {
           const [checkout, live] = await Promise.all([checkoutStamp(target, run), list(target, run)])
           check(s)
-          if (!s.checkout || checkout !== s.checkout || live.length !== panes.length ||
-              live.some((p, i) => p.identity !== panes[i]?.identity)) throw changed()
+          if (!s.checkout || checkout !== s.checkout) throw new Blocked('checkout')
+          checkPanes(s, live, 0)
           // Orca handles dirty checkout protection and shutdown together. Never stop terminals
           // in advance of this check, force removal, delete the branch, or run project hooks.
           try {
@@ -185,8 +222,7 @@ export function createCloser(lookup: (id: string) => CloseTarget | undefined, no
         for (const pane of panes) {
           const remaining = await list(target, run)
           check(s)
-          if (remaining.length !== panes.length - closed ||
-              remaining.some((p, i) => p.identity !== panes[i + closed]?.identity)) throw changed()
+          checkPanes(s, remaining, closed)
           uncertain = true
           const answer = await run(target.cli, ['terminal', 'close', '--environment', target.env,
             '--terminal', pane.handle]) as { close?: { handle?: string; ptyKilled?: boolean } }
