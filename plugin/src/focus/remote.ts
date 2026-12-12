@@ -1,14 +1,14 @@
 // Paired Orca environments (the "회사" or "맥북" Orca this one is paired with). The plugin API's
 // `workspace.list` returns only this Orca's own workspaces (checked on Orca 1.4.304), so these are
 // read through the Orca CLI, which reaches a paired server with `--environment`. Drop this file
-// when `workspace.list` and `workspace.open` handle paired hosts everywhere. Only read from a
-// paired CLI. Sending it an activation would change the other computer's window.
+// when `workspace.list` and `workspace.open` handle paired hosts everywhere. Navigation always
+// targets this desktop. Explicit terminal stops are handled separately in close.ts.
 import { execFile } from 'node:child_process'
 import { inventory, readPairedActivity, revealOnDesktop, showOnDesktop, type DesktopReveal } from './desktop'
 import type { AgentRow, EnvMeta, Source, WorkspaceRow } from './model'
 
 /** Keep the owner's raw id in the worker. The panel and stored pins use the stable CLI selector. */
-export type PairedSource = Source & { worktreeId?: string }
+export type PairedSource = Source
 export type RemoteRead = { envs: EnvMeta[]; sources: PairedSource[] }
 
 export interface RemoteSource {
@@ -51,6 +51,7 @@ type PsAgent = {
 
 type PsRow = {
   workspaceKind?: string
+  isMainWorktree?: boolean
   identity?: { key?: string }
   worktreeId?: string
   repoId?: string | null
@@ -148,10 +149,13 @@ function activityOf(row: PsRow, names: Set<string>, panes: Map<string, Terminal>
   const agentsKnown = Array.isArray(row.agents) && !(confirmed && !agents.some((a) => a.state !== 'done'))
   return {
     agents, agentsKnown, conflictingTitle,
+    isMainWorktree: row.isMainWorktree,
     botName: row.bot?.trim() || undefined,
     status: {
       state: state as NonNullable<WorkspaceRow['status']>['state'],
-      unread: row.unread === true, terminalCount, lastActivityAt: row.lastOutputAt ?? row.lastActivityAt ?? null
+      unread: row.unread === true, terminalCount,
+      lastActivityAt: Math.max(row.lastActivityAt ?? 0, row.lastOutputAt ?? 0) || null,
+      ...(row.lastOutputAt && row.lastOutputAt > 0 ? { lastOutputAt: row.lastOutputAt } : {})
     }
   }
 }
@@ -238,7 +242,7 @@ function brief(error: unknown): string {
 export type CliRun = (cli: string, args: string[]) => Promise<unknown>
 
 /** Runs the Orca CLI with `--json` and no shell, asynchronously, with a timeout. */
-const runCli: CliRun = (cli, args) =>
+export const runCli: CliRun = (cli, args) =>
   new Promise((resolve, reject) => {
     execFile(cli, [...args, '--json'], { timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout) => {
       let receipt: { ok?: boolean; result?: unknown; error?: { message?: string } } | null = null

@@ -17,6 +17,8 @@ export type WorkspaceRow = {
     unread: boolean
     terminalCount: number
     lastActivityAt: number | null
+    /** Terminal output identifies a completion even if a later visit changes lastActivityAt. */
+    lastOutputAt?: number
   }
 }
 
@@ -38,6 +40,9 @@ export type Source = {
   /** `LOCAL_ENV` or a paired environment's id. */
   env: string
   ws: WorkspaceRow
+  /** Raw worktree id from the same host's activity inventory. Worker only. */
+  worktreeId?: string
+  isMainWorktree?: boolean
   agents: readonly AgentRow[]
   /** The workspace is an Orca bot's home. */
   bot: boolean
@@ -63,7 +68,7 @@ export type EnvMeta = {
 
 /** working: an agent runs. input: an agent waits for you. done: it stopped and you have not opened the workspace since. seen: opened, lingering. */
 export type LiveStatus = 'working' | 'input' | 'done' | 'seen'
-/** idle: nothing is going on; these rows fold away. */
+/** Idle is a status. Only old, unpinned idle workspaces belong in Quiet. */
 export type FocusStatus = LiveStatus | 'idle'
 
 export type Job = { agent: string | null; summary: string | null; state: 'working' | 'blocked' | 'waiting'; since: number }
@@ -77,12 +82,16 @@ export type FocusItem = {
   project: string
   status: FocusStatus
   botName?: string
+  /** Display-only mirrors of live project rows. The project's own row owns counts and alerts. */
+  linked?: { title: string; status: 'input' | 'working'; since: number }[]
   /** Short path disambiguating identically named checkouts in the same environment. */
   location?: string
   /** Identifies one completion. A later task in the same workspace gets a different value. */
   completion?: number
   /** Present on a retained row so a stale dismissal cannot affect a newer visit. */
   seenAt?: number
+  /** A terminal can be closed or a linked checkout can be removed after review. */
+  canClose?: boolean
   agent: string | null
   /** The agent's task or tab title, else null. */
   summary: string | null
@@ -106,9 +115,9 @@ export type EnvSection = {
   error: string | null
   /** Rows you starred, whatever their status, most urgent first; always listed on top. */
   pinned: FocusItem[]
-  /** Rows that need a look, most urgent first. */
+  /** Live work first, then recently active workspaces and rows with no known activity time. */
   active: FocusItem[]
-  /** Every quiet row (no agent working, waiting or finished-unseen: a shell left open, a recent `active`), most recent first; they all sit in the fold. */
+  /** Idle for at least three days, newest first. */
   older: FocusItem[]
   /** Quiet rows past the row cap, only counted. */
   olderHidden: number
@@ -148,15 +157,14 @@ export type CompletionState = {
 }
 
 export type ViewOptions = {
-  /** How long a done row stays after you opened it, in minutes. */
-  seenLingerMinutes: number
   labels: readonly EnvLabel[]
   /** What this machine's section is called when no label names it; see `localName`. */
   localName?: string
 }
 
-/** Folded quiet rows listed per environment before the rest is only counted. */
-export const IDLE_ROW_CAP = 30
+export const QUIET_DAYS = 3
+const QUIET_AFTER_MS = QUIET_DAYS * 86_400_000
+export const QUIET_ROW_CAP = 30
 
 /** Orca bots and other workspaces that belong to no project. */
 export function isBotWorkspace(ws: Pick<WorkspaceRow, 'projectId' | 'path'>): boolean {
@@ -254,7 +262,7 @@ export function reconcileCompletions(
     if (live.get(id) !== 'done') continue
     const old = previous.rows[id]
     const activity = raw.get(id) === 'done'
-      ? ws.status?.lastActivityAt ?? summaryOf(agents).since
+      ? ws.status?.lastOutputAt ?? ws.status?.lastActivityAt ?? summaryOf(agents).since
       : null
     // Opening a workspace can itself clear unread before we reconcile a remembered stop.
     const same = old && (activity === old.activity || (activity === null && finished[id] !== undefined))
@@ -434,6 +442,23 @@ function byUrgency(a: FocusItem, b: FocusItem): number {
   return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.since - a.since || a.title.localeCompare(b.title)
 }
 
+/** Apply the same age boundary to incoming data and cached rows from earlier versions.
+ * A missing timestamp is not proof of three days of inactivity. */
+export function groupByAge(section: EnvSection, now: number, overflow?: FocusItem[]): EnvSection {
+  const active: FocusItem[] = []
+  const older: FocusItem[] = []
+  for (const item of [...section.active, ...section.older]) {
+    const quiet = item.status === 'idle' && item.since > 0 && now - item.since >= QUIET_AFTER_MS
+    if (quiet) older.push(item)
+    else active.push(item)
+  }
+  active.sort(byUrgency)
+  older.sort(byUrgency)
+  const extra = older.splice(QUIET_ROW_CAP)
+  overflow?.push(...extra)
+  return { ...section, active, older, olderHidden: section.olderHidden + extra.length }
+}
+
 /** Use the shortest distinct directory suffix. Names alone can match several checkouts. */
 function locations(sources: readonly Source[]): Map<string, string> {
   const groups = new Map<string, WorkspaceRow[]>()
@@ -507,6 +532,9 @@ export function buildSnapshot(input: {
     })
   }
   const bots = { pinned: [] as FocusItem[], active: [] as FocusItem[], folded: [] as FocusItem[] }
+  const homes: FocusItem[] = []
+  const owners = new Map<string, FocusItem | null>()
+  const ownerKey = (env: string, name: string) => JSON.stringify([env, name.trim().normalize('NFC')])
   const paths = locations(sources)
 
   for (const source of sources) {
@@ -529,27 +557,32 @@ export function buildSnapshot(input: {
       }
     }
     if (source.bot) {
-      if (pinned) bots.pinned.push(item)
-      else if (status === 'working' || status === 'input' || status === 'seen' || finished[id] !== undefined) bots.active.push(item)
-      else bots.folded.push(item)
+      homes.push(item)
+      const key = ownerKey(source.env, source.botName || item.name)
+      // Orca supplies a display name for the link. Ambiguous names must not identify a bot.
+      owners.set(key, owners.has(key) ? null : item)
       continue
     }
     const section = sections.get(source.env)
     if (!section) continue
     if (pinned) section.pinned.push(item)
-    else if (status !== 'idle') section.active.push(item)
-    else section.older.push(item)
+    else section.active.push(item)
   }
-
   for (const section of sections.values()) {
-    section.pinned.sort(byUrgency)
-    section.active.sort(byUrgency)
-    section.older.sort(byUrgency)
-    if (section.older.length > IDLE_ROW_CAP) {
-      section.olderHidden = section.older.length - IDLE_ROW_CAP
-      input.quietOverflow?.push(...section.older.slice(IDLE_ROW_CAP))
-      section.older.length = IDLE_ROW_CAP
+    for (const item of [...section.pinned, ...section.active]) {
+      if (!item.botName || (item.status !== 'working' && item.status !== 'input')) continue
+      const home = owners.get(ownerKey(item.env, item.botName))
+      if (!home) continue
+      const title = item.location ? `${item.title} · ${item.location}` : item.title
+      ;(home.linked ??= []).push({ title, status: item.status, since: item.since })
     }
+  }
+  for (const item of homes) {
+    item.linked?.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.since - a.since)
+    if (item.pinned) bots.pinned.push(item)
+    else if (item.linked || item.status === 'working' || item.status === 'input' ||
+      item.status === 'seen' || finished[item.id] !== undefined) bots.active.push(item)
+    else bots.folded.push(item)
   }
   bots.pinned.sort(byUrgency)
   bots.active.sort(byUrgency)
@@ -562,7 +595,11 @@ export function buildSnapshot(input: {
   }
   const environments = [...envs]
     .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))
-    .map((env) => sections.get(env.id)!)
+    .map((env) => {
+      const section = sections.get(env.id)!
+      section.pinned.sort(byUrgency)
+      return groupByAge(section, now, input.quietOverflow)
+    })
 
   return {
     environments,
@@ -577,7 +614,7 @@ export function buildSnapshot(input: {
 export function matchesQuery(item: FocusItem, query: string): boolean {
   const normalize = (text: string) => text.normalize('NFC').toLowerCase()
   const text = normalize([item.title, item.project, item.name, item.location, item.botName, item.summary, item.agent,
-    ...item.jobs.flatMap((job) => [job.summary, job.agent])].join(' '))
+    ...item.jobs.flatMap((job) => [job.summary, job.agent]), ...(item.linked ?? []).map((p) => p.title)].join(' '))
   return normalize(query).trim().split(/\s+/).every((word) => text.includes(word))
 }
 

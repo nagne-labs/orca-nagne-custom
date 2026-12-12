@@ -22,6 +22,16 @@ describe('reading a paired environment', () => {
     assert.equal(row.status?.lastActivityAt, 1796919136272)
   })
 
+  test('idle age uses the later of workspace activity and output, keeping completion identity separate', () => {
+    for (const [activity, output] of [[100, 200], [200, 100]] as const) {
+      const [source] = sourcesFromPs('office', { worktrees: [
+        { ...psResult.worktrees[0], lastActivityAt: activity, lastOutputAt: output }
+      ] })
+      assert.equal(source!.ws.status?.lastActivityAt, 200)
+      assert.equal(source!.ws.status?.lastOutputAt, output)
+    }
+  })
+
   test('status follows the same rules as this machine', () => {
     assert.equal(liveStatus(byName('my-project').ws, byName('my-project').agents), null)
     assert.equal(liveStatus(byName('main').ws, byName('main').agents), null)

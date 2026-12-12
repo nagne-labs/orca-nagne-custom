@@ -1,0 +1,11 @@
+<meta charset="utf-8">
+<link rel="stylesheet" href="./panel.css">
+<div id="focus"></div>
+<script type="importmap">
+  {"imports":{"orca":"./frame.ts","orca/jsx-runtime":"./frame.ts","orca/jsx-dev-runtime":"./frame.ts"}}
+</script>
+<script type="module">
+  import { mount } from './frame.ts'
+  import Panel, { setup } from './panel.tsx'
+  mount(Panel, setup)
+</script>

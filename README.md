@@ -1,9 +1,10 @@
 # orca-nagne-custom
 
-Personal customizations for [Orca](https://orca.dev), in two parts. [한국어](README.ko.md)
+Personal customizations for [Orca](https://orca.dev). [한국어](README.ko.md) · [Code map (한국어)](docs/CODEMAP.md)
 
-- **Sidebar presets** (repository root): a two-environment sidebar, macOS tab shortcuts and worktree defaults. Static files and one script; nothing to install.
-- The **Focus panel plugin** ([`plugin/`](plugin/README.md)) groups workspaces by machine. It shows agents that are working, waiting for you, or finished since your last visit. Quiet workspaces fold away immediately. Starred workspaces and bots stay on top.
+- **Sidebar presets** manage home and work project groups, macOS tab shortcuts and worktree defaults.
+- **[Focus](plugin/README.md)** lists live work, finished tasks and recent workspaces across paired computers.
+- **[Global config sync](sync/README.md)** compares and merges Claude Code and Codex settings across machines.
 
 ![Focus panel](plugin/docs/focus-panel.png)
 
@@ -67,23 +68,13 @@ orca plugin open local.nagne-custom --panel focus
 
 For a folder install, update your checkout and run `orca plugin update local.nagne-custom`.
 
-**Open a paired workspace in your current Orca window** from a Focus row or a status bar shortcut. For example, selecting a home project at work leaves the desktop at home on its current workspace.
+**Select a row in Focus** to open a local or paired workspace in this Orca window. Opening a green ✓ turns it into a gray follow-up dot. Bot rows show activity in their linked projects.
 
-**The spinner turns into a green ✓ when work finishes.** Open the row to mark it with a gray dot and keep it available for follow-up. Press it again to return, or use × to move it to Quiet while keeping the workspace open. Times and stars stay aligned across projects and bots.
+**Hover or move keyboard focus to a workspace to reveal × beside the star.** Stop its terminals or remove a secondary Git checkout. Both actions require two confirmations and return to the list automatically. The primary checkout and `main` are protected from removal. Git branches are preserved.
 
-Running and waiting bots appear even without a star. A short path distinguishes identically named workspaces on the same machine.
+**Quiet only includes workspaces idle for at least 72 hours.** Recent workspaces stay below live work. Stars, unacknowledged completions and retained follow-ups remain visible.
 
-The **Focus** status bar button shows totals across machines. Shortcuts beside it open workspaces in this window, prioritizing requests for input, then finished work, then running agents. Set **Status bar workspace shortcuts** to 0–3. Choose 0 to keep just the totals button.
-
-Use the **magnifying glass** to search across folds and filter by status. **Mark N as seen** clears the visible completions. Turn on **Desktop notification when an agent needs input** to get alerts for new requests.
-
-See [plugin/README.md](plugin/README.md) for settings, access, and development commands.
-
-Known limits:
-
-- **Focus refreshes the full list every minute.** Opening Focus, expanding a paired computer or switching to a remote workspace also checks the relevant computers, reusing results for 15 seconds. Focus finds the bundled CLI automatically on macOS and Windows. For non-standard installs, set `Orca CLI path` in plugin settings. On Windows select `orca.exe`.
-- **A finished row on a paired server clears when you open it through Focus**, mark it as seen, or its agent starts again. A failed switch keeps the mark.
-- **Rename a section from the panel.** The pencil button beside a section's title (Enter saves, empty goes back to the default name); it writes the plugin's `Environment names` setting, so editing it in the plugin settings works too (`local = 🏠 집`, `orca-Work = 🏢 회사`, one per line). The status bar item `Focus ● 작업 N · 기다림 M` shows the totals and shows the panel when pressed. With no name, this machine shows as `This PC (computer name)` or `This Mac (computer name)` and paired servers keep Orca's names.
+See the [plugin guide](plugin/README.md) for search, bots, status bar shortcuts, remote updates and settings.
 
 ## Global config sync
 

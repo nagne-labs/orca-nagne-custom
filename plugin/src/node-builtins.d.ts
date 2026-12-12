@@ -1,5 +1,9 @@
 // The worker runs in Node, but this plugin installs no packages, so `@types/node` is not here.
 // These are the few Node built-ins the worker uses (src/focus/remote.ts, avatar.ts), typed by hand.
+declare module 'node:crypto' {
+  export function randomUUID(): string
+}
+
 declare module 'node:child_process' {
   export function execFile(
     file: string,

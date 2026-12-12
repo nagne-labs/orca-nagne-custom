@@ -5,9 +5,7 @@ The Orca plugin part of [orca-nagne-custom](../README.md): personal customizatio
 (plugin id `nagne-custom`; ids starting with `orca-` are reserved by Orca, so the repository keeps
 the `orca-` prefix and the plugin id does not).
 
-The first customization is **Focus**: one sidebar panel for every machine you work on. Each
-environment (this Mac, and each Orca server paired with it) is a section. Work that needs a look
-is listed; everything quiet folds away.
+**Focus** lists live and recent workspaces by computer. Idle workspaces fold into Quiet after three days.
 
 ![Focus panel](docs/focus-panel.png)
 
@@ -16,22 +14,28 @@ is listed; everything quiet folds away.
 **Focus 패널**: 집·회사·맥북의 작업을 한 패널에서 봅니다. 볼 것은 꺼내 두고, 나머지는 접습니다.
 
 - **환경별 섹션**: 이 Mac과 페어링한 Orca 서버가 각각 한 섹션입니다(예: 🏠 집, 🏢 회사, 💻 맥북).
-  작업이 있는 환경은 펼쳐지고, 조용한 환경은 접힙니다. 손으로 접거나 펼친 상태는 기억합니다.
+  현재 기기와 목록에 표시할 작업공간이 있는 기기를 펼쳐 둡니다. 손으로 접거나 펼친 상태는 기억합니다.
 - **작업 중에는 회전 아이콘이 보이고 완료되면 초록색 ✓로 바뀝니다.** 행을 열면 회색 점으로 바뀌고 완료 개수에서 빠집니다. 기본 설정에서는
   다른 작업공간으로 이동하거나 Orca를 다시 열어도 이 행이 남습니다. 행을 다시 눌러 작업을 이어가세요.
-  작업을 시작하면 같은 행이 작업 중으로 바뀝니다. 오른쪽 ×를 누르면 작업공간을 닫지 않고 비활성으로 접습니다.
-  별표로 고정한 행은 고정을 해제한 뒤 접을 수 있습니다.
+  새 작업이 시작되면 같은 행이 작업 중으로 바뀝니다. 회색 점만 지울 때는 − 또는 ×의 첫 화면에서 해당 옵션을 누르세요. 고정한 행은 먼저 고정을 해제하세요.
+- **작업공간 행에 마우스를 올리거나 키보드로 이동하면 별 옆에 × 아이콘이 나타납니다.** 기기, 경로와 터미널 수를 확인하세요.
+  - **터미널만 종료… → 터미널 N개 종료**를 누르면 실행 중인 명령과 터미널 에이전트를 중단하고 파일은 유지합니다. 분리 실행한 작업과 봇 채팅은 계속될 수 있습니다.
+  - **작업공간 삭제… → 체크아웃 폴더 삭제**는 보조 Git 작업공간의 세션과 폴더를 제거하고 브랜치는 남깁니다. 기본 체크아웃과 `main`은 삭제할 수 없습니다. 변경 파일이 있는 폴더를 강제 삭제하지 않습니다.
+  - 저장하지 않은 작업은 사라질 수 있습니다. 두 단계 모두 취소할 수 있습니다. 대상이 바뀌거나 60초가 지나면 확인을 다시 받아야 합니다. 완료 후 목록으로 바로 돌아옵니다. 실패하거나 일부만 종료되면 안내가 남습니다.
 - **검색 및 필터**는 상단 돋보기에서 엽니다. 프로젝트, 작업공간, 봇, 작업 제목, 에이전트 이름으로 찾고
   상태를 고릅니다. 접힌 구역도 검색합니다. 검색을 닫으면 이전 접힘 상태가 복원됩니다.
 - **완료 N개 확인**을 누르면 펼쳐 둔 구역이나 검색 결과에 보이는 완료 표시만 지워집니다.
-  작업공간을 열거나 Orca 자체의 읽음 상태를 바꾸지 않습니다. 기본 설정에서는 일괄 확인한 행은 접힙니다.
-- **비활성**에는 작업 중이거나 입력을 기다리는 행, 완료 행, 이어갈 행, 고정한 행을 제외한 작업공간이
-  들어갑니다. 마지막 터미널을 닫으면 이어갈 행도 접힙니다. 숨긴 프로젝트는 비활성 목록에서 제외합니다.
+  이때 작업공간을 열거나 Orca 자체의 읽음 상태를 바꾸지 않습니다.
+- **Quiet N · 3일 이상** 버튼으로 비활성 목록을 펼치고 접습니다. 마지막 활동 후 72시간이 지난 행만 모입니다.
+  최근 작업이나 활동 시각이 없는 행은 펼친 목록에 남습니다. 고정, 작업 중, 입력 대기, 미확인 완료, 회색 점이 남은 행은 접지 않습니다.
+  회색 점을 지우거나 마지막 터미널을 닫거나 완료 표시를 일괄 확인해도 동일한 시간 기준을 적용합니다.
+  숨긴 프로젝트의 비활성 행은 제외하고 봇은 별도 구역에서 관리합니다.
 - **지금 연 워크스페이스**: Orca에서 지금 보고 있는 워크스페이스의 행은 바탕색으로 강조됩니다.
 - **별(고정)**: 모든 행 오른쪽에 별이 있고, 켜면 노란 ⭐로 바뀝니다. 별을 켠 워크스페이스는 조용해도 그 환경 맨 위에
   항상 보이고, 별을 켠 봇은 봇 접힘 밖에 보입니다. 자주 여는 프로젝트에 켜 두면 됩니다.
 - **작업 중이거나 입력을 기다리는 봇**은 별표 없이도 목록과 상태 표시줄에 표시됩니다.
-  터미널이 없는 봇 채팅도 포함합니다. 봇에 연결된 프로젝트에서 작업 중이면 해당 행에 봇 이름을 붙입니다.
+  터미널이 없는 봇 채팅도 포함합니다. 연결된 프로젝트에서 작업 중이면 같은 기기에서 이름이 일치하는 봇 행에도 프로젝트와 상태를 표시합니다.
+  같은 이름의 봇이 여럿이면 연결을 생략합니다. 연결된 작업은 프로젝트에서 한 번만 집계합니다.
 - **같은 기기에 이름이 같은 작업공간이 여럿이면** 구분할 수 있는 경로를 함께 표시합니다. 경로로 검색할 수도 있습니다.
 - **알림**: 하단 상태 표시줄의 `Focus` 아이콘 색으로 알립니다. 입력 필요는 주황, 완료 미확인은
   초록, 작업 중은 강조색입니다. 입력 대기와 완료 데스크톱 알림은 각각 설정에서 켤 수 있습니다(기본 꺼짐).
@@ -46,22 +50,29 @@ is listed; everything quiet folds away.
 
 ## Focus panel
 
-- **One section per environment.** This machine (`This PC (name)`, `This Mac (name)`, or the name you give it) is one; each paired Orca server is another. A section
-  with live work is open, a quiet one is closed, and a section you open or close by hand stays
-  that way.
+- **One section per computer.** This computer and paired computers with visible workspaces start expanded. Focus remembers manual changes.
 - **Live rows are listed.** A spinner indicates work in progress, an orange dot signals a request
   for input, and a green ✓ marks a finished task.
 - **Return to finished work.** Open a green `Done` row to mark it `Seen` (gray dot). By default the row
   stays in the list across workspace switches and restarts. Press it again to continue. New work
-  updates the same row. Use × to move it to Quiet while leaving the workspace open. Unstar a
-  pinned row first. Closing the last terminal also ends retention.
-- **Quiet workspaces** fold under `Quiet N`. Projects hidden in Orca's sidebar are left out of this fold.
+  updates the same row. Use − or the separate clear-dot option on the first × screen. Unstar a pinned row first. Closing the last
+  terminal also ends retention.
+- **Hover or move keyboard focus to a workspace to reveal × beside the star.** Check the computer, path and terminals.
+  - **Stop terminals only… → Stop N terminals** interrupts commands and terminal agents and keeps files. Detached processes and bot chats may keep running.
+  - **Remove workspace… → Delete checkout folder** stops sessions and removes a secondary Git checkout. The branch stays. The primary checkout and `main` are protected from removal. Focus never forces deletion of uncommitted changes.
+  - Unsaved work can be lost. Cancel at either step. Changes to the selection or a 60-second timeout require a new review. Focus returns to the list automatically and keeps any warning or partial result visible.
+- **Quiet N · 3d+** contains unpinned idle workspaces with at least 72 hours since their last
+  activity. Rows with recent or unknown activity times stay below live work. This also applies
+  after clearing a dot, closing the last terminal or acknowledging results in bulk. Pinned rows,
+  running tasks, requests for input, unseen completions and retained follow-ups stay out of Quiet.
+  Hidden projects' idle rows are omitted. Bots have their own fold.
 - **The workspace Orca shows now is highlighted** in the list.
 - **Stars keep rows on top.** Every row has an outline star; a kept row shows a yellow ⭐. A starred workspace is always listed at the top
   of its section, quiet or not; a starred bot is listed outside the bot fold. Starred rows count
   toward the status bar like live ones.
 - **Running and waiting bots appear above the fold** even without a star or an open terminal.
-  An active linked project shows its bot's name on the project row. A bot on this
+  An active linked project shows its bot's name. A unique bot with that name on the same computer
+  also shows the project and its status. The project counts once. A bot on this
   machine whose `bot.json` names one of Orca's mascots shows it before its name. A bot of a paired server
   cannot be read from here, so its picture comes from the `Bot mascots` setting (`bot name = H1`, the
   six default lines are the owner's bots); a bot with no line shows its initial. The 20 mascot files are
@@ -81,7 +92,7 @@ sections and folded bots. Beyond the normal 30 quiet rows per machine, Focus sho
 additional matching quiet rows. Close search to restore your usual folds.
 
 **Mark N as seen** clears only the finished rows in expanded sections or in the current results.
-By default those rows fold away so you can clean up the list in one step.
+The Idle filter includes recent idle workspaces and those in Quiet.
 It keeps the original workspace open and leaves Orca's own unread flags alone. A newer completion
 or an unreachable machine is skipped. Each installation maintains its own Focus marks.
 
@@ -94,7 +105,7 @@ or an unreachable machine is skipped. Each installation maintains its own Focus 
 | Status bar workspace shortcuts | 3 | Show up to 0–3 shortcuts beside Focus. Choose 0 for the totals button alone. |
 | Bot mascots | six default lines | One per line: `bot name = code` (a letter and a digit such as `H1`; `assets/mascots`). For bots of paired servers, whose `bot.json` cannot be read; no line: initial. |
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
-| Keep a finished row after opening it (minutes) | -1 | Keep opened rows until dismissed. Use 0 to fold immediately or 1–1440 to set a timer. A positive timer also applies to bulk acknowledgments. |
+| Keep a finished row after opening it (minutes) | -1 | Keep the gray dot until dismissed or work resumes. Choose 0 to skip the dot or 1–1440 to time it, including for bulk acknowledgments. The Quiet threshold stays at 72 hours. |
 | Desktop notification when an agent finishes | off | Also show an Orca desktop notification when a row turns done. |
 | Desktop notification when an agent needs input | off | Notify when a workspace starts waiting for you. Includes paired machines and active bots. Up to three desktop alerts per refresh, with input requests first. |
 
@@ -192,7 +203,8 @@ orca plugin open <publisher>.nagne-custom --panel focus   # e.g. local.nagne-cus
 events and task titles), `workspace:write` (only `workspace.open`, to jump to a row),
 `storage:own` (remember what finished and which rows are starred), `settings:own`,
 `notifications:show` (only when the setting is on). As a trusted worker it also runs the Orca CLI
-bundled with Orca to read paired servers and show the Focus panel, uses the running app's bundled
+bundled with Orca to read paired servers, show the Focus panel and, after two explicit confirmations,
+close the reviewed terminal handles or remove a verified secondary Git checkout on the selected machine. It uses the running app's bundled
 client for local desktop navigation, and reads each local bot's `bot.json` for its picture.
 
 ## Develop
@@ -201,34 +213,25 @@ Run these from `plugin/`. For a catalog entry run `orca plugin release-entry plu
 repository root; it prints `sourcePath: "plugin"` for the catalog's `source.path`.
 
 ```sh
-orca plugin dev watch . --check --shot .orca/shots   # live reload, check and a PNG per save
+orca plugin dev watch . --check                      # live reload and validation
 orca plugin test . --json                            # node:test suites in src/**/*.test.ts(x)
-orca plugin check . --json                           # renders the panel per scenario in src/focus/panel.check.ts
-orca plugin shot . --scenario showcase               # the picture above: sample data, never your own workspaces (Orca's window must be minimized)
+orca plugin check . --json
+orca plugin shot local.nagne-custom --panel focus --out /tmp/focus.png --json  # captures your installed panel and private workspace names
 orca plugin validate . --json
-npx --package=typescript tsc -p .                    # types (after `orca plugin types .`)
+orca plugin types . --json
+npx --package=typescript tsc --noEmit -p .
 ```
 
-### Layout
+The HTML entry renders the same TSX functions as the component tests. To run the seven sample
+scenarios in `src/focus/panel.check.ts`, make a temporary copy of the plugin, change only that
+copy's Focus panel to `"ui": "components"` and `"entry": "src/focus/panel.tsx"`, then run
+`orca plugin check . --json` there. Verify hover, keyboard focus and column alignment in the HTML panel.
 
-```text
-orca-plugin.json        one plugin; every customization contributes through it
-src/worker.ts           the plugin's single worker; each feature registers itself here
-src/protocol.ts         panel <-> worker requests and events
-src/node-builtins.d.ts  the few Node built-ins the worker uses, typed by hand (no packages installed)
-src/focus/              the Focus panel
-  model.ts              pure rules: status, finished and seen memory, sections, bots (model.test.ts)
-  remote.ts             paired Orca servers, read through the Orca CLI (remote.test.ts)
-  desktop.ts            reveal a paired workspace in this Orca window
-  avatar.ts             a bot's picture from its bot.json (avatar.test.ts)
-  worker.ts             reads Orca, keeps state, posts to the panel, colors the status bar
-  panel.tsx             the components panel
-  panel.check.ts        scenarios for `orca plugin check`
-assets/mascots/        Orca's bot mascots, 20 .webp files and their MIT LICENSE
-```
+### Code map
 
-To add another customization, add `src/<feature>/`, register it in `src/worker.ts`, and add its
-contributions to `orca-plugin.json`.
+The [repository code map](../docs/CODEMAP.md) connects the panel, worker, host integrations,
+state, tests and deployment steps. Register new features in `src/worker.ts` and declare their
+contributions in `orca-plugin.json`.
 
 ## License
 

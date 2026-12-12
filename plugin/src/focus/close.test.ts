@@ -1,0 +1,162 @@
+import { assert, test } from 'orca/testing'
+import { closeTarget, createCloser, type CloseTarget } from './close'
+import { sourcesFromPs } from './remote'
+
+const target: CloseTarget = {
+  id: 'office identity:api', env: 'office', machine: 'Work', title: 'api', path: '/work/api',
+  selector: 'identity:api', worktreeId: 'raw', cli: '/orca'
+}
+const pane = (handle: string) => ({
+  handle, ptyId: handle, incarnationId: 'inc', worktreeId: 'raw', tabId: 'tab', leafId: handle,
+  executionHostId: 'local', connected: true, orphaned: false, title: 'build'
+})
+
+test('a main checkout and any main branch can only stop terminals, even on a paired machine', () => {
+  for (const [primary, branch] of [[true, 'feature'], [false, 'refs/heads/main'], [false, 'MAIN'], [undefined, 'feature']] as const) {
+    const [source] = sourcesFromPs('office', { worktrees: [{ workspaceKind: 'git', worktreeId: 'raw',
+      address: { worktree: 'identity:api' }, path: '/work/api', branch, isMainWorktree: primary, liveTerminalCount: 1 }] })
+    const active = closeTarget(source!, 'Work', 'api', '')
+    assert.ok(active)
+    assert.equal(active.checkoutBranch, undefined)
+    source!.ws.status!.terminalCount = 0
+    assert.equal(closeTarget(source!, 'Work', 'api', ''), null)
+  }
+})
+
+function checkoutHost() {
+  const host = {
+    worktree: { id: 'raw', identity: { key: 'api' }, instanceId: 'instance', hostId: 'local', path: target.path,
+      branch: 'refs/heads/topic', head: 'commit', isArchived: false, isMainWorktree: false,
+      git: { isMainWorktree: false, branch: 'refs/heads/topic', path: target.path } },
+    runtime: { runtimeId: 'machine', capabilities: ['worktree.remove-branch-policy.v1'] },
+    rows: [] as ReturnType<typeof pane>[], removals: [] as string[][], removed: true
+  }
+  const closer = createCloser(() => ({ ...target, checkoutBranch: 'topic' }), () => 100, async (_, args) => {
+    if (args[0] === 'status') return { runtime: host.runtime }
+    if (args[1] === 'show') return { worktree: host.worktree }
+    if (args[1] === 'list') return { terminals: host.rows, totalCount: host.rows.length, truncated: false }
+    host.removals.push(args)
+    return { removed: host.removed, branchDeleted: false }
+  })
+  return { host, closer }
+}
+
+test('an idle linked worktree needs both confirmations and uses only non-forced removal', async () => {
+  const { host, closer } = checkoutHost()
+  const review = await closer.review(target.id)
+  assert.equal(review.count, 0)
+  assert.equal(review.checkoutBranch, 'topic')
+  const final = closer.confirm(review.token, 'remove')
+  assert.deepEqual(host.removals, [])
+  const result = await closer.execute(final.token)
+  assert.equal(result.removed, true)
+  assert.deepEqual(host.removals, [['worktree', 'rm', '--environment', 'office', '--worktree', 'identity:api']])
+  await assert.rejects(closer.execute(final.token), /expired/)
+})
+
+test('main, replacement checkout, host changes, unsafe branch policy or new sessions block deletion', async () => {
+  for (const reason of ['primary', 'main', 'instance', 'host', 'policy', 'terminal', 'path', 'head', 'git']) {
+    const { host, closer } = checkoutHost()
+    const review = await closer.review(target.id)
+    const final = closer.confirm(review.token, 'remove')
+    if (reason === 'primary') host.worktree.isMainWorktree = true
+    if (reason === 'git') host.worktree.git.isMainWorktree = true
+    if (reason === 'main') host.worktree.branch = host.worktree.git.branch = 'refs/heads/main'
+    if (reason === 'instance') host.worktree.instanceId = 'other'
+    if (reason === 'host') host.runtime.runtimeId = 'other'
+    if (reason === 'policy') host.runtime.capabilities = []
+    if (reason === 'terminal') host.rows.push(pane('term_new'))
+    if (reason === 'path') host.worktree.path = '/work/other'
+    if (reason === 'head') host.worktree.head = 'new'
+    await assert.rejects(closer.execute(final.token), /expired/)
+    assert.deepEqual(host.removals, [])
+  }
+})
+
+test('a refused removal never forces a retry or separately stops terminals', async () => {
+  const { host, closer } = checkoutHost()
+  host.rows = [pane('term_running')]
+  host.removed = false
+  const review = await closer.review(target.id)
+  const final = closer.confirm(review.token, 'remove')
+  const result = await closer.execute(final.token)
+  assert.equal(result.removed, false)
+  assert.deepEqual(host.removals, [['worktree', 'rm', '--environment', 'office', '--worktree', 'identity:api']])
+})
+
+function setup() {
+  const calls: string[][] = []
+  const host = {
+    rows: [pane('term_b'), pane('term_a')], now: 100, truncated: false, target, failAt: '', uncertainAt: ''
+  }
+  const closer = createCloser((id) => host.target.id === id ? host.target : undefined, () => host.now, async (cli, args) => {
+    calls.push(args)
+    assert.equal(cli, '/orca')
+    if (args[1] === 'list') {
+      assert.deepEqual(args, ['terminal', 'list', '--environment', 'office', '--worktree', 'identity:api', '--limit', '500'])
+      return { terminals: host.rows, totalCount: host.rows.length, truncated: host.truncated }
+    }
+    const handle = args.at(-1)!
+    assert.deepEqual(args, ['terminal', 'close', '--environment', 'office', '--terminal', handle])
+    if (host.failAt === handle) throw new Error('connection lost')
+    host.rows = host.rows.filter((p) => p.handle !== handle)
+    return { close: { handle, ptyKilled: handle !== host.uncertainAt } }
+  })
+  const stops = () => calls.filter((c) => c[1] === 'close').map((c) => c.at(-1))
+  return { host, closer, stops }
+}
+
+test('terminal stops require two different single-use confirmations and close exact handles only', async () => {
+  const { closer, stops } = setup()
+  const first = await closer.review(target.id)
+  assert.equal(first.count, 2)
+  assert.equal(first.machine, 'Work')
+  await assert.rejects(closer.execute(first.token), /expired/)
+  const final = closer.confirm(first.token, 'stop')
+  assert.notEqual(final.token, first.token)
+  assert.deepEqual(stops(), [])
+  const result = closer.execute(final.token)
+  await assert.rejects(closer.execute(final.token), /expired/)
+  assert.deepEqual(await result, { closed: 2, total: 2, uncertain: false })
+  assert.deepEqual(stops(), ['term_a', 'term_b'])
+  await assert.rejects(closer.execute(final.token), /expired/)
+})
+
+test('cancel, expiry, host change, replacement PTY or a new pane invalidate approval', async () => {
+  for (const reason of ['cancel', 'timeout', 'host', 'replacement', 'added', 'truncated', 'orphaned']) {
+    const { host, closer, stops } = setup()
+    const first = await closer.review(target.id)
+    const final = closer.confirm(first.token, 'stop')
+    if (reason === 'cancel') closer.cancel(final.token)
+    if (reason === 'timeout') host.now += 60_000
+    if (reason === 'host') host.target = { ...target, env: 'other' }
+    if (reason === 'replacement') host.rows[0]!.incarnationId = 'new'
+    if (reason === 'added') host.rows.push(pane('term_c'))
+    if (reason === 'truncated') host.truncated = true
+    if (reason === 'orphaned') host.rows[0]!.orphaned = true
+    await assert.rejects(closer.execute(final.token), /expired/)
+    assert.deepEqual(stops(), [])
+  }
+})
+
+test('missing, ambiguous and cross-workspace terminals are refused before review', async () => {
+  for (const rows of [[], [pane('term_a'), pane('term_a')], [{ ...pane('term_a'), worktreeId: 'other' }],
+    [{ ...pane('term_a'), connected: false }], [{ ...pane('term_a'), incarnationId: '' }]]) {
+    const { host, closer, stops } = setup()
+    host.rows = rows
+    await assert.rejects(closer.review(target.id), /expired/)
+    assert.deepEqual(stops(), [])
+  }
+})
+
+test('a disconnect or unverified stop ends the sequence without retry', async () => {
+  for (const fault of ['failAt', 'uncertainAt'] as const) {
+    const { host, closer, stops } = setup()
+    host.rows.push(pane('term_c'))
+    host[fault] = 'term_b'
+    const first = await closer.review(target.id)
+    const final = closer.confirm(first.token, 'stop')
+    assert.deepEqual(await closer.execute(final.token), { closed: 1, total: 3, uncertain: true })
+    assert.deepEqual(stops(), ['term_a', 'term_b'])
+  }
+})
