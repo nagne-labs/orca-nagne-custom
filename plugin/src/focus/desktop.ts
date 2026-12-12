@@ -12,6 +12,7 @@ export type DesktopReveal = (target: RevealTarget) => Promise<boolean>
 type DesktopClient = {
   call(method: 'terminal.reveal', target: RevealTarget): Promise<{ result?: { reveal?: { navigated?: boolean } } }>
   call(method: 'worktree.ps', target: { limit: number }): Promise<{ result: unknown }>
+  call(method: 'files.stat', target: { worktree: string; relativePath: string }): Promise<{ result: unknown }>
   call(method: 'terminal.list', target: {
     limit: number; includeVisualLayouts: false; worktree?: string; includePreview?: false
   }): Promise<{ result: unknown }>
@@ -99,17 +100,35 @@ export function readLocalTerminals(worktree: string): Promise<unknown> | undefin
 /** Use the bundled CLI's own saved-environment lookup, exactly as its entry point does.
  * The packaged CLI does not ship a separate environment-store worker. Older bundles
  * without the inline entry point use the ordinary CLI instead. */
-export function readPairedActivity(id: string): Promise<unknown> | null {
+function pairedClient(id: string): DesktopClient | null {
   const path = desktopClientPath(process.execPath, process.platform)
   if (!path || !id || id === 'local') return null
   try {
     const store = createRequire(process.execPath)(path.replace('cli/runtime/client.js',
       'shared/remote-runtime/host-store/runtime-environment-store-execution.js')) as EnvironmentStoreModule
     if (!store.environmentStoreRunsInline()) store.useInlineEnvironmentStoreForCli()
-    return readActivity(desktop(3500, id))
+    return desktop(3500, id)
   } catch {
     return null
   }
+}
+
+export function readPairedActivity(id: string): Promise<unknown> | null {
+  const client = pairedClient(id)
+  return client && readActivity(client)
+}
+
+/** A missing git executable, inaccessible drive, or failed connection is not proof of a missing folder. */
+export async function missingWorkspaceRoot(env: string, worktree: string, path: string): Promise<boolean> {
+  try {
+    const client = env === 'local' ? desktop(3000) : pairedClient(env)
+    if (client) await client.call('files.stat', { worktree, relativePath: '' })
+  } catch (error) {
+    if (!(error instanceof Error)) return false
+    const missing = /^ENOENT: no such file or directory, l?stat '(.+)'$/.exec(error.message)?.[1]
+    return !!missing && missing.replaceAll('\\', '/') === path.replaceAll('\\', '/')
+  }
+  return false
 }
 
 export async function showOnDesktop(pluginKey: string): Promise<void> {
