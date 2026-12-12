@@ -44,6 +44,11 @@ const marking = atom(false)
 const overflow = atom<{ items: FocusItem[]; hidden: number } | null>(null)
 let lookup = 0
 
+// Orca's native Spinner has a fixed 16px diameter. A single compact dot trail fits
+// beside the check at text size, without loading an image for each frame or row.
+const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+const spinFrame = atom(0)
+
 /** The workspace Orca shows now, for the row highlight. */
 const focused = atom<string | null>(null)
 
@@ -251,9 +256,25 @@ function pin(item: FocusItem, pinned: boolean): void {
 
 export function setup(ctx: PanelContext): void {
   stopped = false
+  const reduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+  // A frame change redraws the components panel. Share the clock between rows and
+  // skip updates entirely while no working row is visible, including during a filter.
+  const animation = setInterval(() => {
+    if (reduced?.matches || !read(ctx.visible)) return
+    const data = read(snapshot)
+    if (!data?.counts.working || !visibleItems(data, resultsFor(data)).some((i) => i.status === 'working')) return
+    update(spinFrame, (frame) => (frame + 1) % SPIN.length)
+  }, 120)
+  // No refresh spinner or full environment discovery on these background reads.
+  const paired = setInterval(() => {
+    if (!read(ctx.visible) || read(refreshing) || !read(snapshot)?.environments.some((e) => !e.here && !e.error)) return
+    void plugin.request('focus.poll', {}).catch(() => { /* The full read reports connection errors. */ })
+  }, 5000)
   ctx.subscriptions.push({
     dispose: () => {
       stopped = true
+      clearInterval(animation)
+      clearInterval(paired)
       lookup++
     }
   })
@@ -277,17 +298,16 @@ export function initialOf(name: string): string {
   return ([...plainName(name)][0] ?? '?').toUpperCase()
 }
 
-/** The whole row, including the check, is a single press target. Keep the text aligned
- * with the desktop's 16px Spinner as the result becomes available and then seen. */
+/** Keep titles aligned. The whole row, including the borderless mark, opens the result. */
 function StatusMark({ status }: { status: FocusStatus }) {
-  const done = status === 'done'
+  const working = status === 'working'
+  const mark = working ? SPIN[read(spinFrame)] : status === 'done' ? '✓' : status === 'idle' ? '○' : '●'
   return (
-    <Box width={16} height={16} shrink={false} align="center" justify="center"
-      border={done ? 'success' : undefined} radius={done ? 'sm' : undefined}>
-      {status === 'working' ? <Spinner label={t().working} labelHidden /> :
-        <Text tone={TONE[status]} muted={status === 'seen' || status === 'idle'} weight="semibold" size={done ? 'sm' : 'xs'}>
-          {done ? '✓' : status === 'idle' ? '○' : '●'}
-        </Text>}
+    <Box width={16} height={16} shrink={false} align="center" justify="center">
+      <Text tone={TONE[status]} muted={working || status === 'seen' || status === 'idle'}
+        weight="semibold" size={status === 'done' ? 'sm' : 'xs'}>
+        {mark}
+      </Text>
     </Box>
   )
 }
@@ -561,14 +581,18 @@ function resultsFor(data: FocusSnapshot): FocusItem[] | null {
   return matches.concat(read(overflow)?.items ?? [])
 }
 
-function visibleCompletions(data: FocusSnapshot, results: FocusItem[] | null): Completion[] {
-  const visible = results ?? [
+function visibleItems(data: FocusSnapshot, results: FocusItem[] | null): FocusItem[] {
+  return results ?? [
     ...data.bots.pinned,
     ...(data.bots.active ?? []),
     ...(read(view).bots ? data.bots.folded : []),
     ...data.environments.flatMap((s) => isExpanded(s) && read(editing) !== s.id ? [...s.pinned, ...s.active] : [])
   ]
-  return visible.flatMap((i) => i.status === 'done' && i.completion !== undefined ? [{ id: i.id, token: i.completion }] : [])
+}
+
+function visibleCompletions(data: FocusSnapshot, results: FocusItem[] | null): Completion[] {
+  return visibleItems(data, results).flatMap((i) =>
+    i.status === 'done' && i.completion !== undefined ? [{ id: i.id, token: i.completion }] : [])
 }
 
 function SearchControls() {

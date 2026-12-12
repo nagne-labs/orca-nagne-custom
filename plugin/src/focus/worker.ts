@@ -49,10 +49,10 @@ const STATE_KEY = 'focus.state'
 const PINS_KEY = 'focus.pins'
 const SNAPSHOT_KEY = 'focus.snapshot'
 /**
- * The only timer. This machine is refreshed by Orca's events (agent status, workspace changed, created,
+ * This machine is refreshed by Orca's events (agent status, workspace changed, created,
  * removed), but closing a terminal sends none (checked on Orca 1.4.304: a terminal created and closed in a
  * workspace produced no event), and a paired server's events never reach a plugin. So once a minute the paired
- * servers are read through the CLI and this machine is refreshed with them.
+ * servers are enumerated through the CLI. Visible panels also request faster status updates.
  */
 const HEARTBEAT_MS = 60_000
 const DEBOUNCE_MS = 100
@@ -197,6 +197,8 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
   let navigation = 0
   let remoteRead = false
   let remoteRunning: Promise<void> | null = null
+  let polling = false
+  let lastInventoryAt = 0
   let running: Promise<FocusSnapshot> | null = null
   let again = false
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -247,10 +249,42 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
         remote = { envs: known.map(({ id, name }) => ({ id, name, error: message })), sources: [] }
       } finally {
         remoteRead = true
+        lastInventoryAt = Date.now()
         remoteRunning = null
       }
     })()
     return remoteRunning
+  }
+
+  /** The full read owns discovery and removal. A slow poll cannot undo a newer inventory,
+   * transfer state across checkouts, or turn missing rows into completions. */
+  async function pollPaired(): Promise<void> {
+    const poll = deps.remote?.poll
+    if (!poll || polling || remoteRunning || !remoteRead || !remote.envs.length || disposed) return
+    const before = remote
+    polling = true
+    try {
+      const settings = await readSettings(orca)
+      if (!settings.pairedEnvironments) return
+      await Promise.all(before.envs.filter((e) => !e.error).map(async ({ id }) => {
+        const batch = await poll(id, settings.orcaCli).then(localActivityFromPs).catch(() => null)
+        if (!batch?.size || disposed || remoteRunning || remote !== before) return
+        let changed = false
+        before.sources = before.sources.map((source) => {
+          if (source.env !== id) return source
+          const next = batch.get(selectorOf(id, source.ws.id))
+          if (!next || next.worktreeId !== source.worktreeId) return source
+          const { status, ...activity } = next
+          const updated = { ...source, ...activity, ws: { ...source.ws, status } }
+          if (JSON.stringify(updated) === JSON.stringify(source)) return source
+          changed = true
+          return updated
+        })
+        if (changed) await refresh()
+      }))
+    } finally {
+      polling = false
+    }
   }
 
   async function localSources(): Promise<Source[]> {
@@ -526,6 +560,9 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
 
   orca.panels.handle('focus.list', async (input) => {
     await load()
+    if (input?.progressive && !input.refresh && Date.now() - lastInventoryAt > 5000) {
+      void pollPaired().catch((error) => orca.log(`focus poll failed: ${String(error)}`))
+    }
     if (input?.refresh) {
       const paired = readRemote()
       // Repaint local changes during a manual refresh, without waiting for the slowest host.
@@ -534,6 +571,10 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     }
     if (input?.refresh || !snapshot) return refresh()
     return snapshot
+  })
+  orca.panels.handle('focus.poll', async () => {
+    await pollPaired()
+    return null
   })
   /**
    * Orca moved to another workspace. Arriving at a finished one, or leaving one that finished while

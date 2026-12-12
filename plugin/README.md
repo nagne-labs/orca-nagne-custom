@@ -17,7 +17,7 @@ is listed; everything quiet folds away.
 
 - **환경별 섹션**: 이 Mac과 페어링한 Orca 서버가 각각 한 섹션입니다(예: 🏠 집, 🏢 회사, 💻 맥북).
   작업이 있는 환경은 펼쳐지고, 조용한 환경은 접힙니다. 손으로 접거나 펼친 상태는 기억합니다.
-- **작업 중에는 회전 표시가, 완료되면 초록색 체크박스가 보입니다.** 행을 열면 회색 점으로 바뀌고 완료 개수에서 빠집니다. 기본 설정에서는
+- **작업 중에는 작은 점들이 회전하고 완료되면 초록색 ✓가 보입니다.** 행을 열면 회색 점으로 바뀌고 완료 개수에서 빠집니다. 기본 설정에서는
   다른 작업공간으로 이동하거나 Orca를 다시 열어도 이 행이 남습니다. 행을 다시 눌러 작업을 이어가세요.
   작업을 시작하면 같은 행이 작업 중으로 바뀝니다. 오른쪽 ×를 누르면 작업공간을 닫지 않고 비활성으로 접습니다.
   별표로 고정한 행은 고정을 해제한 뒤 접을 수 있습니다.
@@ -41,8 +41,8 @@ is listed; everything quiet folds away.
 - **환경 이름**: 구역 머리 옆 연필 버튼을 눌러 바로 고칩니다(Enter 저장, 비우면 기본 이름). 같은 값이
   설정 → Environment names에 `local = 🏠 집`, `orca-Work = 🏢 회사`처럼 한 줄씩 저장되므로 설정 화면에서
   고쳐도 됩니다. `local`은 이 컴퓨터이고, 적은 순서대로 나옵니다.
-- **한계**: 페어링한 서버는 플러그인 API에 나오지 않아 Orca CLI로 1분마다 읽습니다. 그래서 이
-  Mac보다 최대 1분 늦고, 그쪽 완료 표시는 Focus에서 작업공간을 열거나 일괄 확인하면 지워집니다.
+- **원격 갱신**은 패널이 보이는 동안 기존 작업공간의 상태를 5초마다 확인합니다. 전체 목록은 1분마다 갱신합니다.
+  두 조회 사이에 시작되고 끝난 작업은 놓칠 수 있습니다.
 
 ## Focus panel
 
@@ -50,7 +50,7 @@ is listed; everything quiet folds away.
   with live work is open, a quiet one is closed, and a section you open or close by hand stays
   that way.
 - **Live rows are listed.** A spinner indicates work in progress, an orange dot signals a request
-  for input, and a green checkbox marks a finished task.
+  for input, and a green ✓ marks a finished task.
 - **Return to finished work.** Open a green `Done` row to mark it `Seen` (gray dot). By default the row
   stays in the list across workspace switches and restarts. Press it again to continue. New work
   updates the same row. Use × to move it to Quiet while leaving the workspace open. Unstar a
@@ -90,7 +90,7 @@ or an unreachable machine is skipped. Each installation maintains its own Focus 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Environment names | empty | One per line, `environment = name`, in the order to list them. `local` is this machine; a paired server goes by its id or name (`orca environment list`). The pencil button beside a section's title edits the same text. |
-| Include paired Orca servers | on | Reads each paired server once a minute. Off: only this machine. |
+| Include paired Orca servers | on | Check known remote rows every 5 seconds while visible and discover workspaces every minute. Turn off for local work only. |
 | Status bar workspace shortcuts | 3 | Show up to 0–3 shortcuts beside Focus. Choose 0 for the totals button alone. |
 | Bot mascots | six default lines | One per line: `bot name = code` (a letter and a digit such as `H1`; `assets/mascots`). For bots of paired servers, whose `bot.json` cannot be read; no line: initial. |
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
@@ -133,9 +133,9 @@ Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
 - **Paired servers are read through the Orca CLI.** The plugin API's `workspace.list` returns
   only this Orca's own workspaces (checked on Orca 1.4.304), so the worker runs
   `orca worktree ps` and `orca terminal list` with `--environment <id> --json` once a minute per paired server
-  (`src/focus/remote.ts`). This machine updates on Orca's events and the paired servers are read once a
-  minute (the only timer; closing a terminal sends no event, so that read also refreshes this machine); a
-  paired server can be a minute behind, and work that starts and stops between two reads is missed. The CLI is found inside the
+  (`src/focus/remote.ts`). A visible panel also checks known workspaces every 5 seconds through
+  the desktop client or configured CLI. A missed poll keeps the previous state. Work that starts
+  and stops between two reads can go unnoticed. The CLI is found inside the
   Orca app on macOS and next to `Orca.exe` on Windows (`resources\bin\orca.exe`; Node cannot
   start the `orca.cmd` wrapper without a shell). Elsewhere `orca` must be on the worker's `PATH`, or
   set `Orca CLI path`. Verified on Windows 11 with Orca 1.4.x; Linux is not verified.

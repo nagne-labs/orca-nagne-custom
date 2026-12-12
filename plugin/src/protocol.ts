@@ -7,6 +7,8 @@ declare module 'orca' {
   interface PluginRequests {
     /** The current Focus list; `refresh` re-reads every environment first. */
     'focus.list': { input: { refresh?: boolean; progressive?: boolean }; output: FocusSnapshot }
+    /** While visible, refresh activity for known paired rows. Changes arrive via focus.changed. */
+    'focus.poll': { input: {}; output: null }
     /** Shows a row's workspace in Orca, as clicking it in the sidebar does. */
     'focus.open': { input: { id: string }; output: { opened: boolean } }
     /** Clear only the completions shown when the user pressed the button. */
