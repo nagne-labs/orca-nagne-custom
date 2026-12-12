@@ -252,6 +252,9 @@ export const runCli: CliRun = (cli, args) =>
         receipt = null
       }
       if (receipt?.ok) return resolve(receipt.result)
+      if ((error as { killed?: boolean } | null)?.killed && args[0] === 'worktree' && args[1] === 'rm') {
+        return reject(new Error('Worktree removal timed out'))
+      }
       reject(new Error(receipt?.error?.message || (error ? brief(error) : 'the Orca CLI printed no result')))
     })
   })

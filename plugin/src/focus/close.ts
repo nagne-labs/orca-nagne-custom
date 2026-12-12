@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import type { CloseAction, CloseBlock, CloseReply, CloseResult, CloseReview, RemovalIssue } from '../protocol'
 import { LOCAL_ENV, type Source } from './model'
+import { missingWorkspaceRoot } from './desktop'
 import { processless, resolveCli, runCli, selectorOf, type CliRun } from './remote'
 
 export type CloseTarget = {
@@ -44,7 +45,7 @@ type Session = {
   inactive: string[]
 }
 class Blocked extends Error {
-  constructor(readonly reason: CloseBlock) { super(reason) }
+  constructor(readonly reason: CloseBlock, readonly projectPath?: string) { super(reason) }
 }
 
 /** Return only known validation reasons through the bridge, never raw CLI output. */
@@ -52,7 +53,8 @@ export async function closeReply<T>(action: () => T | Promise<T>): Promise<Close
   try {
     return await action()
   } catch (error) {
-    return { blocked: error instanceof Blocked ? error.reason : 'connection' }
+    if (!(error instanceof Blocked)) return { blocked: 'connection' }
+    return { blocked: error.reason, ...(error.projectPath ? { projectPath: error.projectPath } : {}) }
   }
 }
 
@@ -73,13 +75,15 @@ function removalIssue(error: unknown, path: string): RemovalIssue | undefined {
   if (/worktree is locked by git|cannot remove a locked working tree/i.test(detail)) return { reason: 'locked' }
   if (/working trees containing submodules|it contains submodules/i.test(detail)) return { reason: 'submodules' }
   if (/failed to physically stop every PTY|physical PTY teardown|running agent sessions/i.test(detail)) return { reason: 'sessions' }
+  if (/\bspawn git(?:\.exe)? ENOENT\b/i.test(detail)) return { reason: 'gitStart' }
   if (/worktree deletion already in progress/i.test(detail)) return { reason: 'pending' }
+  if (/\btimeout\b|timed out|stopped waiting, but Orca may still be deleting/i.test(detail)) return { reason: 'timeout' }
   if (/a different checkout is now at/i.test(detail)) return { reason: 'replaced' }
   if (/worktree has uncommitted or untracked changes|contains modified or untracked files/i.test(detail)) return { reason: 'changes' }
 }
 
 /** Verify the checkout on its own host, including the Git result and branch-preservation support. */
-async function checkoutStamp(target: CloseTarget, run: CliRun): Promise<string> {
+async function checkoutStamp(target: CloseTarget, run: CliRun, missing: typeof missingWorkspaceRoot): Promise<string> {
   const scope = ['--environment', target.env]
   const [status, show] = await Promise.all([
     run(target.cli, ['status', ...scope]),
@@ -88,8 +92,8 @@ async function checkoutStamp(target: CloseTarget, run: CliRun): Promise<string> 
   const runtime = (status as { runtime?: { runtimeId?: string; capabilities?: string[] } })?.runtime
   const ws = (show as { worktree?: {
     id?: string; identity?: { key?: string }; instanceId?: string; hostId?: string; path?: string
-    head?: string; branch?: string; isMainWorktree?: boolean; isArchived?: boolean
-    git?: { isMainWorktree?: boolean; branch?: string; path?: string }
+    repoId?: string; head?: string; branch?: string; isMainWorktree?: boolean; isArchived?: boolean
+    git?: { isMainWorktree?: boolean; branch?: string; path?: string; head?: string }
   } })?.worktree
   const branch = branchName(ws?.branch)
   if (!runtime?.runtimeId || !runtime.capabilities?.includes('worktree.remove-branch-policy.v1') ||
@@ -99,6 +103,24 @@ async function checkoutStamp(target: CloseTarget, run: CliRun): Promise<string> 
       ws.isMainWorktree !== false || ws.git.isMainWorktree !== false || protectedBranch(branch) ||
       typeof ws.branch !== 'string' || typeof ws.git.branch !== 'string' ||
       branch !== target.checkoutBranch || branchName(ws.git.branch) !== branch) throw new Blocked('checkout')
+  // Orca can retain a whole moved project. A detached or missing secondary checkout
+  // alone must not prevent Git from cleaning up its registration under a live root.
+  if (!branch && ws.head === '' && ws.git.head === '' && ws.repoId) {
+    const catalog = await run(target.cli, ['worktree', 'list', ...scope, '--repo', `id:${ws.repoId}`, '--limit', '500']) as {
+      worktrees?: NonNullable<typeof ws>[]; totalCount?: number; truncated?: boolean
+    }
+    const rows = catalog?.worktrees
+    if (Array.isArray(rows) && catalog.truncated === false && catalog.totalCount === rows.length &&
+        rows.every((r) => r?.repoId === ws.repoId && r.hostId === 'local') &&
+        rows.some((r) => r?.id === target.worktreeId && r.instanceId === ws.instanceId)) {
+      const roots = rows.filter((r) => r?.isMainWorktree === true)
+      const root = roots[0]
+      if (roots.length === 1 && root?.identity?.key && root.path && root.git?.path === root.path &&
+          root.git.isMainWorktree === true && await missing(target.env, `identity:${root.identity.key}`, root.path)) {
+        throw new Blocked('missingProject', root.path)
+      }
+    }
+  }
   return JSON.stringify([runtime.runtimeId, ws.instanceId, ws.id, ws.path, branch, ws.head])
 }
 
@@ -139,7 +161,8 @@ function checkPanes(s: Session, live: Inventory, closed: number): void {
       live.panes.some((p, i) => p.identity !== s.panes[i + closed]?.identity)) throw new Blocked('terminals')
 }
 
-export function createCloser(lookup: (id: string) => CloseTarget | undefined, now: () => number, run = runCli) {
+export function createCloser(lookup: (id: string) => CloseTarget | undefined, now: () => number, run = runCli,
+  missing = missingWorkspaceRoot) {
   let session: Session | undefined
   let busy = false
   function check(s: Session): void {
@@ -163,7 +186,7 @@ export function createCloser(lookup: (id: string) => CloseTarget | undefined, no
       try {
         const [{ panes, inactive }, stamp] = await Promise.all([
           list(target, run),
-          target.checkoutBranch !== undefined ? checkoutStamp(target, run).catch((error) =>
+          target.checkoutBranch !== undefined ? checkoutStamp(target, run, missing).catch((error) =>
             error instanceof Blocked ? error : new Blocked('connection')) : undefined
         ])
         if (!panes.length && stamp instanceof Blocked) throw stamp
@@ -198,7 +221,7 @@ export function createCloser(lookup: (id: string) => CloseTarget | undefined, no
       let uncertain = false
       try {
         if (s.action === 'remove') {
-          const [checkout, live] = await Promise.all([checkoutStamp(target, run), list(target, run)])
+          const [checkout, live] = await Promise.all([checkoutStamp(target, run, missing), list(target, run)])
           check(s)
           if (!s.checkout || checkout !== s.checkout) throw new Blocked('checkout')
           checkPanes(s, live, 0)

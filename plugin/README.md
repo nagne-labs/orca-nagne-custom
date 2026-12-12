@@ -38,10 +38,11 @@ the `orca-` prefix and the plugin id does not).
   터미널이 없는 봇 채팅도 포함합니다. 연결된 프로젝트에서 작업 중이면 같은 기기에서 이름이 일치하는 봇 행에도 프로젝트와 상태를 표시합니다.
   같은 이름의 봇이 여럿이면 연결을 생략합니다. 연결된 작업은 프로젝트에서 한 번만 집계합니다.
 - **같은 기기에 이름이 같은 작업공간이 여럿이면** 구분할 수 있는 경로를 함께 표시합니다. 경로로 검색할 수도 있습니다.
-- **알림**: 하단 상태 표시줄의 `Focus` 아이콘 색으로 알립니다. 입력 필요는 주황, 완료 미확인은
-  초록, 작업 중은 강조색입니다. 입력 대기와 완료 데스크톱 알림은 각각 설정에서 켤 수 있습니다(기본 꺼짐).
-- **바로가기**는 하단 `Focus` 옆에 입력 필요, 완료, 작업 중 순서로 최대 3개가 표시됩니다.
-  설정의 `Status bar workspace shortcuts`에서 0~3개를 선택합니다. 0이면 합계만 남습니다.
+- **상태 표시줄**에는 기본으로 `Focus` 버튼 하나만 보입니다. 입력 필요, 미확인 완료, 작업 중인 항목 수를 더해
+  `Focus 5`처럼 표시합니다. 0이면 숫자를 숨깁니다. 마우스를 올리면 상태별 개수를 볼 수 있습니다.
+  입력이 필요하면 주황, 미확인 완료가 있으면 초록, 그 외에는 기본색입니다. 데스크톱 알림은 설정에서 따로 켭니다.
+- **바로가기**가 필요하면 설정의 `Status bar workspace shortcuts`에서 1~3개를 선택합니다(기본 0개).
+  입력 필요, 미확인 완료, 작업 중 순서입니다. 버튼을 숨겨도 `focus.go1`~`focus.go3` 명령은 동작합니다.
   다른 기기의 프로젝트도 패널이나 바로가기에서 누르면 지금 쓰는 Orca 창에 열립니다. 상대 기기의 화면은 유지됩니다.
 - **환경 이름**: 구역 머리 옆 연필 버튼을 눌러 바로 고칩니다(Enter 저장, 비우면 기본 이름). 같은 값이
   설정 → Environment names에 `local = 🏠 집`, `orca-Work = 🏢 회사`처럼 한 줄씩 저장되므로 설정 화면에서
@@ -81,8 +82,8 @@ the `orca-` prefix and the plugin id does not).
   in `assets/mascots` (MIT, from stablyai/orca; see its LICENSE). Folded bots do not count toward the status bar.
 - **Rows read `project · workspace`** with a short path when labels match on one host. Each row has
   its status, the agent's task or tab title, and its age. Press a row to open the workspace.
-- **Notifies** through the status bar item `Focus`: warning color when an agent needs you, success
-  color when something finished and is unseen, accent while agents work. A desktop notification on
+- **Notifies** through the status bar item `Focus` with a warning color when an agent needs you, success
+  color when something finished and is unseen, and the default color otherwise. A desktop notification on
   finish is available as a setting (off by default).
 
 ### Search and mark work as seen
@@ -104,7 +105,7 @@ or an unreachable machine is skipped. Each installation maintains its own Focus 
 | --- | --- | --- |
 | Environment names | empty | One per line, `environment = name`, in the order to list them. `local` is this machine; a paired server goes by its id or name (`orca environment list`). The pencil button beside a section's title edits the same text. |
 | Include paired Orca servers | on | Refresh paired workspaces every minute and check activity on open. Turn off for local work only. |
-| Status bar workspace shortcuts | 3 | Show up to 0–3 shortcuts beside Focus. Choose 0 for the totals button alone. |
+| Status bar workspace shortcuts | 0 | Show up to three optional shortcuts beside Focus. |
 | Bot mascots | six default lines | One per line: `bot name = code` (a letter and a digit such as `H1`; `assets/mascots`). For bots of paired servers, whose `bot.json` cannot be read; no line: initial. |
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
 | Keep a finished row after opening it (minutes) | -1 | Keep the gray dot until dismissed or work resumes. Choose 0 to skip the dot or 1–1440 to time it, including for bulk acknowledgments. The Quiet threshold stays at 72 hours. |
@@ -121,14 +122,16 @@ orca-Laptop = 💻 맥북
 
 ### Status bar and shortcuts
 
-Up to three buttons beside `Focus` open workspaces in this window. Requests for input (`!`) come
+The status bar shows one button by default. Its number adds up requests for input, unseen completions
+and running items across environments. Hover for a breakdown. With no such items it reads `Focus`.
+
+Up to three optional buttons beside `Focus` open workspaces in this window. Requests for input (`!`) come
 first, followed by unseen completions (`✓`) and running agents (`●`). Hover over a button to see
 the machine and full workspace title. Paired worktrees and active bots use the same shortcuts.
 Selecting a paired row or shortcut switches this desktop and leaves the other computer's screen
-in place. A hidden slot's command (`focus.go1` through `focus.go3`) has no target.
+in place. Commands `focus.go1` through `focus.go3` still work with the buttons hidden.
 
-The status bar item shows `Focus ● 작업 N · 기다림 M · 완료 K` over all environments and brings the
-panel back when pressed. The same action is the command `Focus: show the panel` (`focus.show`),
+Press `Focus` to open the panel. The same action is the command `Focus: show the panel` (`focus.show`),
 with no key assigned. To give it one, add a line like this to `keybindings.json` (the key is left
 for you to choose; the `plugin:<key>/<command>` name is read from Orca's code, not documented):
 
@@ -139,6 +142,10 @@ for you to choose; the `plugin:<key>/<command>` name is read from Orca's code, n
 ### Known limits
 
 Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
+
+- **A moved project can leave a stale entry in Orca.** If removal reports a missing project
+  folder, check the displayed path on that computer before unregistering the old project.
+  Focus never unregisters a project automatically.
 
 - **Focus shows the cached list or local work first.** Where supported, it opens the panel and
   reads local activity through Orca's bundled desktop client. The CLI and host API provide fallbacks.
