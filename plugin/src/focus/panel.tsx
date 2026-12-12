@@ -44,11 +44,6 @@ const marking = atom(false)
 const overflow = atom<{ items: FocusItem[]; hidden: number } | null>(null)
 let lookup = 0
 
-// Orca's native Spinner has a fixed 16px diameter. A single compact dot trail fits
-// beside the check at text size, without loading an image for each frame or row.
-const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
-const spinFrame = atom(0)
-
 /** The workspace Orca shows now, for the row highlight. */
 const focused = atom<string | null>(null)
 
@@ -211,7 +206,7 @@ const RETRIES = 5
 async function load(refresh: boolean, retries = RETRIES): Promise<void> {
   set(refreshing, true)
   try {
-    const next = await plugin.request('focus.list', { refresh, progressive: true })
+    const next = await plugin.request('focus.list', { refresh, progressive: true, expanded: read(view).env })
     showSnapshot(next)
   } catch (error) {
     fail(error)
@@ -256,25 +251,9 @@ function pin(item: FocusItem, pinned: boolean): void {
 
 export function setup(ctx: PanelContext): void {
   stopped = false
-  const reduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
-  // A frame change redraws the components panel. Share the clock between rows and
-  // skip updates entirely while no working row is visible, including during a filter.
-  const animation = setInterval(() => {
-    if (reduced?.matches || !read(ctx.visible)) return
-    const data = read(snapshot)
-    if (!data?.counts.working || !visibleItems(data, resultsFor(data)).some((i) => i.status === 'working')) return
-    update(spinFrame, (frame) => (frame + 1) % SPIN.length)
-  }, 120)
-  // No refresh spinner or full environment discovery on these background reads.
-  const paired = setInterval(() => {
-    if (!read(ctx.visible) || read(refreshing) || !read(snapshot)?.environments.some((e) => !e.here && !e.error)) return
-    void plugin.request('focus.poll', {}).catch(() => { /* The full read reports connection errors. */ })
-  }, 5000)
   ctx.subscriptions.push({
     dispose: () => {
       stopped = true
-      clearInterval(animation)
-      clearInterval(paired)
       lookup++
     }
   })
@@ -298,19 +277,25 @@ export function initialOf(name: string): string {
   return ([...plainName(name)][0] ?? '?').toUpperCase()
 }
 
-/** Keep titles aligned. The whole row, including the borderless mark, opens the result. */
+/** Let Orca animate only the glyph. Align the unboxed check and seen dot on the same center. */
 function StatusMark({ status }: { status: FocusStatus }) {
-  const working = status === 'working'
-  const mark = working ? SPIN[read(spinFrame)] : status === 'done' ? '✓' : status === 'idle' ? '○' : '●'
+  const done = status === 'done'
   return (
     <Box width={16} height={16} shrink={false} align="center" justify="center">
-      <Text tone={TONE[status]} muted={working || status === 'seen' || status === 'idle'}
-        weight="semibold" size={status === 'done' ? 'sm' : 'xs'}>
-        {mark}
-      </Text>
+      {status === 'working' ? <Spinner label={t().working} labelHidden /> :
+        <Text tone={TONE[status]} muted={status === 'seen' || status === 'idle'} weight="semibold" size={done ? 'md' : 'xs'}>
+          {done ? '✓' : status === 'idle' ? '○' : '●'}
+        </Text>}
     </Box>
   )
 }
+
+// The title is the only flexible column. ListItem adds 6px above the title and 8px at each side.
+const TITLE_HEIGHT = 20
+const AGE_WIDTH = 44
+const DISMISS_WIDTH = 24
+const STAR_WIDTH = 32
+const ACTION_HEIGHT = TITLE_HEIGHT + 12
 
 function Line({ item }: { item: FocusItem }) {
   const labels = t()
@@ -320,15 +305,6 @@ function Line({ item }: { item: FocusItem }) {
   const detail = item.bot && repeatsName(said, item.name, item.title) ? null : said
   // Two or more jobs in one workspace: one line each (three at most), so none is hidden.
   const many = item.jobs.length > 1
-  const age =
-    item.since > 0 ? (
-      <Box shrink={false}>
-        <Text muted size="xs">
-          {item.jobs.length > 1 ? `×${item.jobs.length} ` : ''}
-          <RelativeTime at={item.since} format="duration" muted />
-        </Text>
-      </Box>
-    ) : null
   const title = (
     <Row gap="xs" align="center">
       <StatusMark status={item.status} />
@@ -355,29 +331,19 @@ function Line({ item }: { item: FocusItem }) {
       </Text>
     </Row>
   )
-  const location = item.location ? <Text muted size="xs" truncate>{item.location}</Text> : null
-  if (quiet) {
-    return (
-      <Box direction="row" gap="sm" align="center" justify="between">
-        <Box grow shrink minWidth={0}>
-          {title}
-          {location}
-        </Box>
-        {age}
-      </Box>
-    )
-  }
-  // The age sits on the title line, as on quiet rows, so every age lines up with its title.
   return (
     <Stack gap="none">
-      <Box direction="row" gap="sm" align="center" justify="between">
+      <Box direction="row" gap="xs" align="center" height={TITLE_HEIGHT}>
         <Box grow shrink minWidth={0}>
           {title}
         </Box>
-        {age}
+        {many ? <Box shrink={false}><Text muted size="xs">{`×${item.jobs.length}`}</Text></Box> : null}
+        <Box width={AGE_WIDTH} shrink={false} align="end" justify="center">
+          {item.since > 0 ? <RelativeTime at={item.since} format="duration" muted /> : null}
+        </Box>
       </Box>
-      {location}
-      {many
+      {item.location ? <Text muted size="xs" truncate>{item.location}</Text> : null}
+      {quiet ? null : many
         ? item.jobs.slice(0, 3).map((job, n) => (
             <Text key={n} muted={job.state === 'working'} tone={job.state === 'working' ? undefined : 'warning'} size="xs" truncate>
               {job.state === 'working' ? '●' : '!'} {job.summary ?? job.agent ?? labels.working}
@@ -404,7 +370,7 @@ function StarRow({ item }: { item: FocusItem }) {
   const labels = t()
   const seenAt = item.seenAt
   return (
-    <Row gap="xs" align="start">
+    <Box direction="row" width="100%" gap="none" align="start">
       <Box grow shrink minWidth={0}>
         <List label={[item.title, item.location, labels[item.status]].filter(Boolean).join(' · ')}>
           <ListItem current={item.id === read(focused)} onPress={() => open(item)}>
@@ -412,30 +378,30 @@ function StarRow({ item }: { item: FocusItem }) {
           </ListItem>
         </List>
       </Box>
-      {item.status === 'seen' && seenAt !== undefined && !item.pinned ? (
-        <Box shrink={false} paddingY="xs">
+      <Box width={DISMISS_WIDTH} height={ACTION_HEIGHT} shrink={false} align="center" justify="center">
+        {item.status === 'seen' && seenAt !== undefined && !item.pinned ? (
           <IconButton icon="close" label={labels.dismiss(item.title)} tooltip={labels.dismissHint}
             variant="ghost" size="xs" onPress={() => {
               void plugin.request('focus.dismissSeen', { id: item.id, seenAt }).then(showSnapshot, fail)
             }} />
-        </Box>
-      ) : null}
-      {/* Orca's buttons draw in one color whatever their tone, and a text star is tiny, so a kept row
-          shows a yellow star emoji in a pressable cell; the others show the outline star icon. */}
-      {item.pinned ? (
-        <Box width={32} shrink={false}>
-          <List label={labels.unpin}>
-            <ListItem onPress={() => pin(item, false)}>
-              <Text size="xs">⭐</Text>
-            </ListItem>
-          </List>
-        </Box>
-      ) : (
-        <Box shrink={false} paddingY="xs">
+        ) : null}
+      </Box>
+      <Box width={STAR_WIDTH} height={ACTION_HEIGHT} shrink={false} align="center" justify="center">
+        {item.pinned ? (
+          <Box width="100%">
+            <List label={labels.unpin}>
+              <ListItem onPress={() => pin(item, false)}>
+                <Box height={TITLE_HEIGHT} align="center" justify="center">
+                  <Text size="xs">⭐</Text>
+                </Box>
+              </ListItem>
+            </List>
+          </Box>
+        ) : (
           <IconButton icon="star" label={labels.pin} tooltip={labels.pin} variant="ghost" size="xs" onPress={() => pin(item, true)} />
-        </Box>
-      )}
-    </Row>
+        )}
+      </Box>
+    </Box>
   )
 }
 
@@ -465,47 +431,54 @@ function Environment({ section }: { section: EnvSection }) {
       title={section.name}
       description={description}
       open={isExpanded(section)}
-      onChange={(open) => update(view, (v) => ({ ...v, env: { ...v.env, [section.id]: open } }))}
-    >
-      <Stack gap="xs">
-        {section.error ? (
-          <Callout tone="warning" title={labels.unreachable}>
-            {section.error}
-          </Callout>
-        ) : null}
-        {section.pinned.length > 0 ? <Rows items={section.pinned} /> : null}
-        {section.active.length > 0 ? <Rows items={section.active} /> : null}
-        {section.pinned.length + section.active.length === 0 && !section.error ? (
-          <Text muted size="xs">
-            {labels.nothing}
-          </Text>
-        ) : null}
-        {older > 0 ? (
-          <Stack gap="xs">
-            {/* Orca's Collapsible title has one fixed size, so the fold header is a pressable line of
-                its smallest muted text; the rows open and close under it. */}
-            <List label={labels.older(older)}>
-              <ListItem onPress={() => update(view, (v) => ({ ...v, older: { ...v.older, [section.id]: !olderOpen } }))}>
-                <Text muted size="xs">
-                  {olderOpen ? '▾' : '▸'} {labels.older(older)}
-                </Text>
-              </ListItem>
-            </List>
-            {olderOpen ? (
-              <Stack gap="xs">
-                <Rows items={section.older} />
-                {section.olderHidden > 0 ? (
-                  <Text muted size="xs">
-                    {labels.capped(section.olderHidden)}
-                  </Text>
-                ) : null}
-              </Stack>
-            ) : null}
-          </Stack>
-        ) : null}
-      </Stack>
-    </Collapsible>
+      onChange={(open) => {
+        update(view, (v) => ({ ...v, env: { ...v.env, [section.id]: open } }))
+        if (open && !section.here && !section.error) {
+          void plugin.request('focus.refreshHost', { id: section.id }).catch(fail)
+        }
+      }}
+    />
   )
+  // Keep the edit button beside the heading only. All rows get the full panel width.
+  const contents = isExpanded(section) ? (
+    <Stack gap="xs">
+      {section.error ? (
+        <Callout tone="warning" title={labels.unreachable}>
+          {section.error}
+        </Callout>
+      ) : null}
+      {section.pinned.length > 0 ? <Rows items={section.pinned} /> : null}
+      {section.active.length > 0 ? <Rows items={section.active} /> : null}
+      {section.pinned.length + section.active.length === 0 && !section.error ? (
+        <Text muted size="xs">
+          {labels.nothing}
+        </Text>
+      ) : null}
+      {older > 0 ? (
+        <Stack gap="xs">
+          {/* Orca's Collapsible title has one fixed size, so the fold header is a pressable line of
+              its smallest muted text; the rows open and close under it. */}
+          <List label={labels.older(older)}>
+            <ListItem onPress={() => update(view, (v) => ({ ...v, older: { ...v.older, [section.id]: !olderOpen } }))}>
+              <Text muted size="xs">
+                {olderOpen ? '▾' : '▸'} {labels.older(older)}
+              </Text>
+            </ListItem>
+          </List>
+          {olderOpen ? (
+            <Stack gap="xs">
+              <Rows items={section.older} />
+              {section.olderHidden > 0 ? (
+                <Text muted size="xs">
+                  {labels.capped(section.olderHidden)}
+                </Text>
+              ) : null}
+            </Stack>
+          ) : null}
+        </Stack>
+      ) : null}
+    </Stack>
+  ) : null
   const renaming = read(editing) === section.id
   return (
     <Stack gap="none">
@@ -531,9 +504,12 @@ function Environment({ section }: { section: EnvSection }) {
             {heading}
           </Box>
           {/* xs: a 12 px pencil in a 24 px button, the smallest Orca draws (sm is 16 in 32); the owner asked for half. */}
-          <IconButton icon="edit" label={labels.rename(section.name)} tooltip={labels.rename(section.name)} variant="ghost" size="xs" onPress={() => startRename(section)} />
+          <Box width={STAR_WIDTH} shrink={false} align="center">
+            <IconButton icon="edit" label={labels.rename(section.name)} tooltip={labels.rename(section.name)} variant="ghost" size="xs" onPress={() => startRename(section)} />
+          </Box>
         </Row>
       )}
+      {renaming ? null : contents}
     </Stack>
   )
 }
@@ -581,18 +557,14 @@ function resultsFor(data: FocusSnapshot): FocusItem[] | null {
   return matches.concat(read(overflow)?.items ?? [])
 }
 
-function visibleItems(data: FocusSnapshot, results: FocusItem[] | null): FocusItem[] {
-  return results ?? [
+function visibleCompletions(data: FocusSnapshot, results: FocusItem[] | null): Completion[] {
+  const visible = results ?? [
     ...data.bots.pinned,
     ...(data.bots.active ?? []),
     ...(read(view).bots ? data.bots.folded : []),
     ...data.environments.flatMap((s) => isExpanded(s) && read(editing) !== s.id ? [...s.pinned, ...s.active] : [])
   ]
-}
-
-function visibleCompletions(data: FocusSnapshot, results: FocusItem[] | null): Completion[] {
-  return visibleItems(data, results).flatMap((i) =>
-    i.status === 'done' && i.completion !== undefined ? [{ id: i.id, token: i.completion }] : [])
+  return visible.flatMap((i) => i.status === 'done' && i.completion !== undefined ? [{ id: i.id, token: i.completion }] : [])
 }
 
 function SearchControls() {

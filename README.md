@@ -69,7 +69,7 @@ For a folder install, update your checkout and run `orca plugin update local.nag
 
 **Open a paired workspace in your current Orca window** from a Focus row or a status bar shortcut. For example, selecting a home project at work leaves the desktop at home on its current workspace.
 
-**A compact spinner turns into a green ✓ when work finishes.** Open the row to mark it with a gray dot and keep it available for follow-up. Press it again to return, or use × to move it to Quiet while keeping the workspace open.
+**The spinner turns into a green ✓ when work finishes.** Open the row to mark it with a gray dot and keep it available for follow-up. Press it again to return, or use × to move it to Quiet while keeping the workspace open. Times and stars stay aligned across projects and bots.
 
 Running and waiting bots appear even without a star. A short path distinguishes identically named workspaces on the same machine.
 
@@ -81,7 +81,7 @@ See [plugin/README.md](plugin/README.md) for settings, access, and development c
 
 Known limits:
 
-- **Focus checks paired workspace activity every 5 seconds while visible.** It refreshes the full list every minute. It finds the bundled CLI automatically on macOS and Windows. For non-standard installs, set `Orca CLI path` in plugin settings. On Windows select `orca.exe`.
+- **Focus refreshes the full list every minute.** Opening Focus, expanding a paired computer or switching to a remote workspace also checks the relevant computers, reusing results for 15 seconds. Focus finds the bundled CLI automatically on macOS and Windows. For non-standard installs, set `Orca CLI path` in plugin settings. On Windows select `orca.exe`.
 - **A finished row on a paired server clears when you open it through Focus**, mark it as seen, or its agent starts again. A failed switch keeps the mark.
 - **Rename a section from the panel.** The pencil button beside a section's title (Enter saves, empty goes back to the default name); it writes the plugin's `Environment names` setting, so editing it in the plugin settings works too (`local = 🏠 집`, `orca-Work = 🏢 회사`, one per line). The status bar item `Focus ● 작업 N · 기다림 M` shows the totals and shows the panel when pressed. With no name, this machine shows as `This PC (computer name)` or `This Mac (computer name)` and paired servers keep Orca's names.
 
