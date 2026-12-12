@@ -64,6 +64,8 @@ const LABELS = {
     changeQuery: 'Try another search or change the status filter.',
     markSeen: (n: number) => `Mark ${n} as seen`,
     markHint: 'Clear the visible Done marks in Focus without opening any workspace.',
+    dismiss: (title: string) => `Move ${title} to Quiet`,
+    dismissHint: 'Move to Quiet and leave the workspace open',
     moreMatches: (n: number) => `${n} more quiet matches. Narrow your search.`,
     working: 'Working',
     input: 'Needs you',
@@ -102,6 +104,8 @@ const LABELS = {
     changeQuery: '검색어나 상태 필터를 바꿔 보세요.',
     markSeen: (n: number) => `완료 ${n}개 확인`,
     markHint: '작업공간을 열지 않고 현재 보이는 완료 표시만 Focus에서 지웁니다.',
+    dismiss: (title: string) => `${title} 비활성으로 접기`,
+    dismissHint: '작업공간을 닫지 않고 비활성으로 접기',
     moreMatches: (n: number) => `비활성 결과가 ${n}개 더 있어요. 검색어를 좁혀 보세요.`,
     working: '작업중',
     input: '입력 필요',
@@ -297,7 +301,7 @@ function Line({ item }: { item: FocusItem }) {
         <Spinner label={labels.working} labelHidden />
       ) : (
         <Text tone={TONE[item.status]} muted={quiet} weight="semibold">
-          {quiet ? '○' : '●'}
+          {quiet ? '○' : item.status === 'seen' ? '✓' : '●'}
         </Text>
       )}
       {/* `xs` is still too big beside a line of text; a fixed box sizes the picture like Orca's sidebar does. */}
@@ -369,6 +373,7 @@ function Line({ item }: { item: FocusItem }) {
 /** One row: press it to open its workspace; the star on the right keeps it on top. */
 function StarRow({ item }: { item: FocusItem }) {
   const labels = t()
+  const seenAt = item.seenAt
   return (
     <Row gap="xs" align="start">
       <Box grow shrink minWidth={0}>
@@ -378,6 +383,14 @@ function StarRow({ item }: { item: FocusItem }) {
           </ListItem>
         </List>
       </Box>
+      {item.status === 'seen' && seenAt !== undefined && !item.pinned && !item.bot ? (
+        <Box shrink={false} paddingY="xs">
+          <IconButton icon="close" label={labels.dismiss(item.title)} tooltip={labels.dismissHint}
+            variant="ghost" size="xs" onPress={() => {
+              void plugin.request('focus.dismissSeen', { id: item.id, seenAt }).then(showSnapshot, fail)
+            }} />
+        </Box>
+      ) : null}
       {/* Orca's buttons draw in one color whatever their tone, and a text star is tiny, so a kept row
           shows a yellow star emoji in a pressable cell; the others show the outline star icon. */}
       {item.pinned ? (

@@ -17,15 +17,16 @@ is listed; everything quiet folds away.
 
 - **환경별 섹션**: 이 Mac과 페어링한 Orca 서버가 각각 한 섹션입니다(예: 🏠 집, 🏢 회사, 💻 맥북).
   작업이 있는 환경은 펼쳐지고, 조용한 환경은 접힙니다. 손으로 접거나 펼친 상태는 기억합니다.
-- **보이는 행**: 에이전트가 작업 중(강조색 ●), 내 입력을 기다리는 중(주황 `Needs you`),
-  끝났는데 아직 열어보지 않음(초록 `Done`)인 워크스페이스.
+- **완료한 작업 이어가기**. 초록색 완료 행을 열면 ✓가 붙고 완료 개수에서 빠집니다. 기본 설정에서는
+  다른 작업공간으로 이동하거나 Orca를 다시 열어도 이 행이 남습니다. 행을 다시 눌러 작업을 이어가세요.
+  작업을 시작하면 같은 행이 작업 중으로 바뀝니다. 오른쪽 ×를 누르면 작업공간을 닫지 않고 비활성으로 접습니다.
+  별표로 고정한 행은 고정을 해제한 뒤 접을 수 있습니다.
 - **검색 및 필터**는 상단 돋보기에서 엽니다. 프로젝트, 작업공간, 봇, 작업 제목, 에이전트 이름으로 찾고
   상태를 고릅니다. 접힌 구역도 검색합니다. 검색을 닫으면 이전 접힘 상태가 복원됩니다.
 - **완료 N개 확인**을 누르면 펼쳐 둔 구역이나 검색 결과에 보이는 완료 표시만 지워집니다.
-  작업공간을 열거나 Orca 자체의 읽음 상태를 바꾸지 않습니다. 기존처럼 행을 하나씩 눌러도 됩니다.
-- **비활성**: 위에는 에이전트가 일하는 중·기다림·끝났는데 아직 안 본 워크스페이스만 보입니다. 에이전트가
-  없거나 끝나 닫혔거나 빈 셸 터미널만 남은 워크스페이스는 '최근 활동'이 몇 분 전이어도 바로 `비활성 N`
-  접힘으로 내려갑니다(기간 설정은 없어졌습니다). 숨긴 프로젝트는 넣지 않습니다.
+  작업공간을 열거나 Orca 자체의 읽음 상태를 바꾸지 않습니다. 기본 설정에서는 일괄 확인한 행은 접힙니다.
+- **비활성**에는 작업 중이거나 입력을 기다리는 행, 완료 행, 이어갈 행, 고정한 행을 제외한 작업공간이
+  들어갑니다. 마지막 터미널을 닫으면 이어갈 행도 접힙니다. 숨긴 프로젝트는 비활성 목록에서 제외합니다.
 - **지금 연 워크스페이스**: Orca에서 지금 보고 있는 워크스페이스의 행은 바탕색으로 강조됩니다.
 - **별(고정)**: 모든 행 오른쪽에 별이 있고, 켜면 노란 ⭐로 바뀝니다. 별을 켠 워크스페이스는 조용해도 그 환경 맨 위에
   항상 보이고, 별을 켠 봇은 봇 접힘 밖에 보입니다. 자주 여는 프로젝트에 켜 두면 됩니다.
@@ -50,14 +51,11 @@ is listed; everything quiet folds away.
   that way.
 - **Live rows are listed.** A workspace shows while an agent in it is working (accent dot), waits
   for your input (orange `Needs you`), or finished and you have not opened it since (green `Done`).
-- **Finished work stays green until acknowledged.** When an agent that was working stops, its row
-  turns `Done`. It clears when you press the row, when you go to that workspace in Orca, or when
-  the agent starts again. You can also mark several rows as seen at once.
-  `Keep a finished row after opening it` lets a cleared row linger as `Seen`.
-- **Only live work is listed.** On top: an agent working, waiting for you, or finished and not
-  opened yet (and starred rows). Every other workspace, however recent its last activity (no agent,
-  an agent that ended, only an empty shell terminal left open), is in the `Quiet N` fold at once. There is no
-  age setting any more. Quiet workspaces of projects hidden in Orca's sidebar are left out.
+- **Return to finished work.** Open a green `Done` row to mark it `Seen` (✓). By default the row
+  stays in the list across workspace switches and restarts. Press it again to continue. New work
+  updates the same row. Use × to move it to Quiet while leaving the workspace open. Unstar a
+  pinned row first. Closing the last terminal also ends retention.
+- **Quiet workspaces** fold under `Quiet N`. Projects hidden in Orca's sidebar are left out of this fold.
 - **The workspace Orca shows now is highlighted** in the list.
 - **Stars keep rows on top.** Every row has an outline star; a kept row shows a yellow ⭐. A starred workspace is always listed at the top
   of its section, quiet or not; a starred bot is listed outside the bot fold. Starred rows count
@@ -82,6 +80,7 @@ sections and folded bots. Beyond the normal 30 quiet rows per machine, Focus sho
 additional matching quiet rows. Close search to restore your usual folds.
 
 **Mark N as seen** clears only the finished rows in expanded sections or in the current results.
+By default those rows fold away so you can clean up the list in one step.
 It keeps the original workspace open and leaves Orca's own unread flags alone. A newer completion
 or an unreachable machine is skipped. Each installation maintains its own Focus marks.
 
@@ -94,7 +93,7 @@ or an unreachable machine is skipped. Each installation maintains its own Focus 
 | Status bar workspace shortcuts | 3 | Show up to 0–3 shortcuts beside Focus. Choose 0 for the totals button alone. |
 | Bot mascots | six default lines | One per line: `bot name = code` (a letter and a digit such as `H1`; `assets/mascots`). For bots of paired servers, whose `bot.json` cannot be read; no line: initial. |
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
-| Keep a finished row after opening it (minutes) | 0 | How long a done row lingers (as `Seen`) after you open it. |
+| Keep a finished row after opening it (minutes) | -1 | Keep opened rows until dismissed. Use 0 to fold immediately or 1–1440 to set a timer. A positive timer also applies to bulk acknowledgments. |
 | Desktop notification when an agent finishes | off | Also show an Orca desktop notification when a row turns done. |
 | Desktop notification when an agent needs input | off | Notify when a workspace starts waiting for you. Includes paired machines and starred bots. Up to three desktop alerts per refresh, with input requests first. |
 
