@@ -286,23 +286,24 @@ describe('sections', () => {
     assert.deepEqual([section.active, section.older], [[], []])
   })
 
-  test('bots stay out of the environments: pinned ones are listed, the rest fold', () => {
+  test('working and waiting bots surface outside the fold without a pin', () => {
     const snap = build([src('ws', 'working'), src('bot-a', 'working', { bot: true }), src('bot-b', 'inactive', { bot: true }), src('bot-c', 'permission', { bot: true })], { pins: ['bot-b'] })
     assert.deepEqual(ids(snap.environments[0]!.active), ['ws'])
     assert.deepEqual(snap.bots.pinned.map((b) => [b.id, b.pinned, b.status]), [['bot-b', true, 'idle']])
-    assert.deepEqual(ids(snap.bots.folded), ['bot-c', 'bot-a'])
+    assert.deepEqual(ids(snap.bots.active!), ['bot-c', 'bot-a'])
+    assert.deepEqual(snap.bots.folded, [])
   })
 
-  test('counts cover environment rows and pinned bots, never folded bots', () => {
+  test('counts include active bots only once even when pinned', () => {
     const sources = [src('ws', 'working'), src('bot-a', 'working', { bot: true }), src('bot-c', 'permission', { bot: true })]
-    assert.deepEqual(build(sources).counts, { working: 1, input: 0, done: 0, seen: 0 })
-    assert.deepEqual(build(sources, { pins: ['bot-c'] }).counts, { working: 1, input: 1, done: 0, seen: 0 })
+    assert.deepEqual(build(sources).counts, { working: 2, input: 1, done: 0, seen: 0 })
+    assert.deepEqual(build(sources, { pins: ['bot-c'] }).counts, { working: 2, input: 1, done: 0, seen: 0 })
   })
 
   test('a row says its project and workspace; a bot only its name', () => {
     const snap = build([src('main', 'working', { project: 'pixel-game' }), src('비서', 'working', { bot: true })])
     assert.equal(snap.environments[0]!.active[0]!.title, 'pixel-game · main')
-    assert.equal(snap.bots.folded[0]!.title, '비서')
+    assert.equal(snap.bots.active![0]!.title, '비서')
   })
 })
 

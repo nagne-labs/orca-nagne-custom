@@ -1,5 +1,5 @@
 // Focus panel: one section per environment (live rows, then recent quiet rows, then a fold of
-// older ones) and a bot section where only starred bots are listed. One press opens a row.
+// older ones) and a bot section with pinned and active bots. One press opens a row.
 import {
   atom,
   Badge,
@@ -91,6 +91,7 @@ const LABELS = {
     emptyHint: 'Workspaces and bots of this Orca and its paired environments show up here.',
     refresh: 'Refresh',
     loading: 'Loading…',
+    loadingPaired: 'Loading paired computers…',
     failed: 'Something went wrong'
   },
   ko: {
@@ -131,6 +132,7 @@ const LABELS = {
     emptyHint: '이 Orca와 페어링한 환경의 워크스페이스와 봇이 여기에 보여요.',
     refresh: '새로고침',
     loading: '불러오는 중…',
+    loadingPaired: '연결된 기기를 불러오는 중…',
     failed: '문제가 생겼어요'
   }
 }
@@ -204,7 +206,7 @@ const RETRIES = 5
 async function load(refresh: boolean, retries = RETRIES): Promise<void> {
   set(refreshing, true)
   try {
-    const next = await plugin.request('focus.list', { refresh })
+    const next = await plugin.request('focus.list', { refresh, progressive: true })
     showSnapshot(next)
   } catch (error) {
     fail(error)
@@ -275,6 +277,21 @@ export function initialOf(name: string): string {
   return ([...plainName(name)][0] ?? '?').toUpperCase()
 }
 
+/** The whole row, including the check, is a single press target. Keep the text aligned
+ * with the desktop's 16px Spinner as the result becomes available and then seen. */
+function StatusMark({ status }: { status: FocusStatus }) {
+  const done = status === 'done'
+  return (
+    <Box width={16} height={16} shrink={false} align="center" justify="center"
+      border={done ? 'success' : undefined} radius={done ? 'sm' : undefined}>
+      {status === 'working' ? <Spinner label={t().working} labelHidden /> :
+        <Text tone={TONE[status]} muted={status === 'seen' || status === 'idle'} weight="semibold" size={done ? 'sm' : 'xs'}>
+          {done ? '✓' : status === 'idle' ? '○' : '●'}
+        </Text>}
+    </Box>
+  )
+}
+
 function Line({ item }: { item: FocusItem }) {
   const labels = t()
   const quiet = item.status === 'idle'
@@ -294,16 +311,7 @@ function Line({ item }: { item: FocusItem }) {
     ) : null
   const title = (
     <Row gap="xs" align="center">
-      {/* A working row shows Orca's own Spinner, which the host animates continuously: a state
-          update or a new list redraws the row without restarting or stepping the turn. Other rows
-          keep a colored dot. */}
-      {item.status === 'working' ? (
-        <Spinner label={labels.working} labelHidden />
-      ) : (
-        <Text tone={TONE[item.status]} muted={quiet} weight="semibold">
-          {quiet ? '○' : item.status === 'seen' ? '✓' : '●'}
-        </Text>
-      )}
+      <StatusMark status={item.status} />
       {/* `xs` is still too big beside a line of text; a fixed box sizes the picture like Orca's sidebar does. */}
       {item.bot && !item.avatar ? (
         <Box width={20} height={20} shrink={false} align="center" justify="center">
@@ -323,22 +331,22 @@ function Line({ item }: { item: FocusItem }) {
         tone={item.status === 'done' || item.status === 'input' ? TONE[item.status] : undefined}
         truncate
       >
-        {item.title}
+        {item.botName && (item.status === 'working' || item.status === 'input') ? `${item.botName} · ${item.title}` : item.title}
       </Text>
     </Row>
   )
+  const location = item.location ? <Text muted size="xs" truncate>{item.location}</Text> : null
   if (quiet) {
     return (
       <Box direction="row" gap="sm" align="center" justify="between">
         <Box grow shrink minWidth={0}>
           {title}
+          {location}
         </Box>
         {age}
       </Box>
     )
   }
-  // The status is said by color alone: the dot, and the title too when the row wants you
-  // (green when finished, orange when it waits for you). No status word takes room in the row.
   // The age sits on the title line, as on quiet rows, so every age lines up with its title.
   return (
     <Stack gap="none">
@@ -348,6 +356,7 @@ function Line({ item }: { item: FocusItem }) {
         </Box>
         {age}
       </Box>
+      {location}
       {many
         ? item.jobs.slice(0, 3).map((job, n) => (
             <Text key={n} muted={job.state === 'working'} tone={job.state === 'working' ? undefined : 'warning'} size="xs" truncate>
@@ -377,13 +386,13 @@ function StarRow({ item }: { item: FocusItem }) {
   return (
     <Row gap="xs" align="start">
       <Box grow shrink minWidth={0}>
-        <List label={item.title}>
+        <List label={[item.title, item.location, labels[item.status]].filter(Boolean).join(' · ')}>
           <ListItem current={item.id === read(focused)} onPress={() => open(item)}>
             <Line item={item} />
           </ListItem>
         </List>
       </Box>
-      {item.status === 'seen' && seenAt !== undefined && !item.pinned && !item.bot ? (
+      {item.status === 'seen' && seenAt !== undefined && !item.pinned ? (
         <Box shrink={false} paddingY="xs">
           <IconButton icon="close" label={labels.dismiss(item.title)} tooltip={labels.dismissHint}
             variant="ghost" size="xs" onPress={() => {
@@ -512,15 +521,17 @@ function Environment({ section }: { section: EnvSection }) {
 function Bots({ bots }: { bots: BotSection }) {
   const labels = t()
   const state = read(view)
-  if (bots.pinned.length + bots.folded.length === 0) return null
+  const active = bots.active ?? []
+  if (bots.pinned.length + active.length + bots.folded.length === 0) return null
   return (
     <Stack gap="xs">
       {bots.pinned.map((item) => (
         <StarRow key={item.id} item={item} />
       ))}
+      {active.length ? <Rows items={active} /> : null}
       {bots.folded.length > 0 ? (
         <Collapsible
-          title={bots.pinned.length > 0 ? labels.otherBots(bots.folded.length) : labels.bots(bots.folded.length)}
+          title={bots.pinned.length + active.length > 0 ? labels.otherBots(bots.folded.length) : labels.bots(bots.folded.length)}
           description={tally(bots.folded) || undefined}
           open={state.bots ?? false}
           onChange={(open) => update(view, (v) => ({ ...v, bots: open }))}
@@ -553,6 +564,7 @@ function resultsFor(data: FocusSnapshot): FocusItem[] | null {
 function visibleCompletions(data: FocusSnapshot, results: FocusItem[] | null): Completion[] {
   const visible = results ?? [
     ...data.bots.pinned,
+    ...(data.bots.active ?? []),
     ...(read(view).bots ? data.bots.folded : []),
     ...data.environments.flatMap((s) => isExpanded(s) && read(editing) !== s.id ? [...s.pinned, ...s.active] : [])
   ]
@@ -652,6 +664,7 @@ export default function Panel() {
         </Box>
       </Row>
       {searchOpen ? <SearchControls /> : null}
+      {data?.loadingPaired ? <Text muted size="xs">{labels.loadingPaired}</Text> : null}
       {done.length > 0 ? (
         <Row justify="end">
           <Button icon="check" variant="ghost" size="xs" tooltip={labels.markHint} disabled={read(marking)}
@@ -684,6 +697,7 @@ export default function Panel() {
   }
   const rows =
     data.bots.pinned.length +
+    (data.bots.active?.length ?? 0) +
     data.bots.folded.length +
     data.environments.reduce((n, s) => n + s.pinned.length + s.active.length + s.older.length + s.olderHidden + (s.error ? 1 : 0), 0)
   if (rows === 0) {
@@ -691,7 +705,7 @@ export default function Panel() {
       <Stack gap="sm">
         {header}
         {problem}
-        <EmptyState icon="check" title={labels.empty} description={labels.emptyHint} />
+        {data.loadingPaired ? null : <EmptyState icon="check" title={labels.empty} description={labels.emptyHint} />}
       </Stack>
     )
   }
