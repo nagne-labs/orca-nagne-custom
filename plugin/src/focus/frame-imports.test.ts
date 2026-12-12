@@ -26,6 +26,9 @@ async function nodeImportsReachedFrom(file: string, seen = new Set<string>()): P
 }
 
 test('the panel does not import a Node built-in, directly or through another file', async () => {
-  const hits = await nodeImportsReachedFrom('src/focus/panel.tsx')
+  const hits = [
+    ...await nodeImportsReachedFrom('src/focus/panel.tsx'),
+    ...await nodeImportsReachedFrom('src/focus/frame.ts')
+  ]
   assert.deepEqual(hits, [])
 })

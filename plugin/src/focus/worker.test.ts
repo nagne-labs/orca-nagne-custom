@@ -1,11 +1,11 @@
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { psResult } from './fixtures'
-import { createCliRemote, remoteId, sourcesFromPs, type RemoteRead, type RemoteSource } from './remote'
+import { createCliRemote, remoteId, sourcesFromPs, type CliRun, type RemoteRead, type RemoteSource } from './remote'
 import { activateFocus, ago } from './worker'
 import type { FocusItem } from './model'
 
-/** Every quiet row of a section, listed or folded. */
+/** Only idle rows old enough to fold. */
 const quietOf = (s?: { older: FocusItem[] }) => (s ? [...s.older] : [])
 
 let worker: TestWorker | undefined
@@ -15,6 +15,9 @@ afterEach(async () => {
 })
 
 const LAST = Date.now() - 60 * 60_000
+const THREE_DAYS = 72 * 60 * 60_000
+// Freeze time for tests which intentionally put the recorded paired worktrees in Quiet.
+const afterSample = () => 1_797_500_000_000
 
 function row(state: string, unread: boolean, extra: Record<string, unknown> = {}) {
   return {
@@ -40,6 +43,7 @@ async function start(options: {
   settings?: Record<string, unknown>
   storage?: Record<string, unknown>
   remote?: RemoteSource
+  terminalCli?: CliRun
   now?: () => number
   activity?: () => Promise<unknown>
   workspaces?: unknown
@@ -59,7 +63,7 @@ async function start(options: {
   worker = await mountWorker(
     {
       default: (orca: OrcaWorkerApi) => {
-        feature = activateFocus(orca, { remote: options.remote, activity: options.activity, now: options.now })
+        feature = activateFocus(orca, { remote: options.remote, activity: options.activity, now: options.now, terminalCli: options.terminalCli })
       },
       deactivate: () => feature?.dispose()
     },
@@ -95,7 +99,7 @@ function fakeRemote(read: (cli?: string) => Promise<RemoteRead>) {
 }
 const workEnv = { id: 'e-work', name: 'orca-Work', error: null }
 
-test('an explicit zero still folds a finished workspace when opened', async () => {
+test('zero skips the gray dot but a recently opened workspace stays listed', async () => {
   const host = await start({ settings: { seenLingerMinutes: 0 } })
   await focus('elsewhere')
   let snap = await fresh()
@@ -115,8 +119,8 @@ test('an explicit zero still folds a finished workspace when opened', async () =
   host.respond('workspace.list', list(row('inactive', false)))
   await focus('ws-1')
   snap = await fresh()
-  assert.deepEqual(snap.environments[0]?.active, [])
-  assert.deepEqual(quietOf(snap.environments[0]).map((i) => [i.id, i.status]), [['ws-1', 'idle']])
+  assert.deepEqual(snap.environments[0]?.active.map((i) => [i.id, i.status]), [['ws-1', 'idle']])
+  assert.deepEqual(quietOf(snap.environments[0]), [])
   assert.deepEqual(worker!.refusals, [])
 })
 
@@ -178,8 +182,9 @@ test('opening a completion leaves it available for another visit across refreshe
   assert.equal((await fresh()).environments[0]!.active[0]!.seenAt, retained.seenAt)
   await worker!.request('focus.open', { id: 'ws-1' })
   assert.deepEqual(statusOfRow(await fresh()), ['seen'])
-  const folded = await worker!.request('focus.dismissSeen', { id: 'ws-1', seenAt: retained.seenAt! })
-  assert.deepEqual(folded.environments[0]!.active, [])
+  const cleared = await worker!.request('focus.dismissSeen', { id: 'ws-1', seenAt: retained.seenAt! })
+  assert.deepEqual(cleared.environments[0]!.active.map((i) => i.status), ['idle'])
+  assert.deepEqual(cleared.environments[0]!.older, [])
   assert.deepEqual(statusOfRow(await fresh()), ['idle'])
   assert.deepEqual(again.callsOf('workspace.open'), [{ workspaceId: 'ws-1' }])
 })
@@ -283,6 +288,8 @@ test('a batch clears only its finished rows, leaves working and waiting rows alo
   assert.equal(items.length, 2)
   const next = await worker!.request('focus.markSeen', { items: [...items, { id: 'p', token: 0 }, { id: 'missing', token: 0 }] })
   assert.deepEqual(next.counts, { done: 1, input: 1, working: 1, seen: 0 })
+  assert.deepEqual(next.environments[0]!.active.filter((i) => i.status === 'idle').map((i) => i.id).sort(), ['a', 'b'])
+  assert.deepEqual(next.environments[0]!.older, [])
   assert.deepEqual(next.environments[0]!.active.filter((i) => i.status === 'done').map((i) => i.id), ['c'])
   assert.equal((await fresh()).counts.done, 1)
   assert.deepEqual(host.callsOf('workspace.open'), [])
@@ -386,10 +393,44 @@ test('input alerts survive a restart and a paired outage without duplicate notif
   assert.deepEqual(again.callsOf('notifications.show'), [])
 })
 
+test('age is rechecked on refresh and unpin, and new activity brings a workspace back', async () => {
+  let now = LAST + THREE_DAYS - 1
+  const host = await start({ workspaces: list(row('inactive', false)), now: () => now })
+  const pin = (pinned: boolean) => worker!.request('focus.pin', { id: 'ws-1', pinned })
+  assert.equal((await fresh()).environments[0]!.active.length, 1)
+  await pin(true)
+  assert.equal((await pin(false)).environments[0]!.older.length, 0)
+  now++
+  assert.equal((await fresh()).environments[0]!.older.length, 1)
+  assert.equal((await pin(true)).environments[0]!.pinned.length, 1)
+  assert.equal((await pin(false)).environments[0]!.older.length, 1)
+  host.respond('workspace.list', list(row('active', false, {
+    status: { state: 'active', unread: false, terminalCount: 1, lastActivityAt: now }
+  })))
+  const section = (await fresh()).environments[0]!
+  assert.equal(section.older.length, 0)
+  assert.equal(section.active[0]!.id, 'ws-1')
+  assert.equal(lastButton('focus-1')?.visible, false)
+})
+
+test('old cached folds are corrected before the first inventory arrives', async () => {
+  const recent = { ...psResult.worktrees[0], lastActivityAt: LAST }
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', { worktrees: [recent] }) }))
+  await start({ remote, now: () => LAST + THREE_DAYS })
+  const cached = await fresh()
+  assert.equal(cached.environments[1]!.older.length, 1)
+  await worker!.deactivate()
+  await start({ storage: { 'focus.snapshot': cached }, now: () => LAST + 1 })
+  const section = (await worker!.request('focus.list', {})).environments[1]!
+  assert.deepEqual(section.older, [])
+  assert.equal(section.active[0]?.title, 'my-project')
+})
+
 test('quiet search covers rows beyond the preview without including hidden projects', async () => {
-  const recent = Array.from({ length: 30 }, (_, i) => row('inactive', false, { id: `recent-${i}`, name: `A ${i}` }))
+  const older = Array.from({ length: 30 }, (_, i) => row('inactive', false, { id: `old-${i}`, name: `A ${i}` }))
   const host = await start({
-    workspaces: list(...recent, row('inactive', false, { name: 'Z Archived task' }),
+    now: () => LAST + THREE_DAYS,
+    workspaces: list(...older, row('inactive', false, { name: 'Z Archived task' }),
       row('inactive', false, { id: 'secret', name: 'Z Archived secret', projectId: 'private' })),
     projects: [{ id: 'private', name: 'private', kind: 'git', hostId: 'local', path: '/private', hidden: true }]
   })
@@ -413,7 +454,8 @@ test('quiet workspaces of a project hidden in the sidebar are left out', async (
     projects: [{ id: 'p-secret', name: 'secret', kind: 'git', hostId: 'local', path: '/s', hidden: true }]
   })
   const snap = await fresh()
-  assert.deepEqual(quietOf(snap.environments[0]).map((i) => i.id), ['ws-1'])
+  assert.deepEqual(snap.environments[0]!.active.map((i) => i.id), ['ws-1'])
+  assert.deepEqual(quietOf(snap.environments[0]), [])
 })
 
 test('a live bot surfaces without a star and a pin does not double count it', async () => {
@@ -468,6 +510,38 @@ test('a shell-free chat moves from working through waiting to a retained result 
   assert.equal(host.callsOf('agents.list').length, 0)
 })
 
+test('the worker resolves close targets from local and paired rows and leaves bots untouched', async () => {
+  const remoteRow = psResult.worktrees[2]!
+  const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs(workEnv.id, psResult) }))
+  const calls: string[][] = []
+  await start({
+    remote, workspaces: list(bot('folder:chat', 'Chat'), row('working', false, { id: 'identity:local-project' })),
+    activity: async () => ({ worktrees: [{ ...remoteRow, worktreeId: 'local-raw', identity: { key: 'local-project' } }] }),
+    terminalCli: async (_, args) => {
+      calls.push(args)
+      const local = args[3] === 'local'
+      if (args[1] === 'close') return { close: { handle: args[5], ptyKilled: true } }
+      return { truncated: false, totalCount: 1, terminals: [{
+        handle: local ? 'term_home' : 'term_office', worktreeId: local ? 'local-raw' : remoteRow.worktreeId,
+        ptyId: 'pty', incarnationId: 'inc', tabId: 'tab', leafId: 'pane', connected: true, orphaned: false, executionHostId: 'local'
+      }] }
+    }
+  })
+  const snap = await fresh()
+  assert.ok(snap.environments[0]!.active[0]!.canClose)
+  assert.ok(snap.environments[1]!.active[0]!.canClose)
+  await assert.rejects(worker!.request('focus.reviewClose', { id: 'folder:chat' }), /expired/)
+  const home = await worker!.request('focus.reviewClose', { id: 'identity:local-project' })
+  await worker!.request('focus.cancelClose', { token: home.token })
+  assert.equal(calls[0]![3], 'local')
+  const id = snap.environments[1]!.active[0]!.id
+  const work = await worker!.request('focus.reviewClose', { id })
+  const final = await worker!.request('focus.confirmClose', { token: work.token, action: 'stop' })
+  assert.equal(calls.length, 2)
+  assert.deepEqual(await worker!.request('focus.executeClose', final), { closed: 1, total: 1, uncertain: false })
+  assert.deepEqual(calls.at(-1), ['terminal', 'close', '--environment', 'e-work', '--terminal', 'term_office'])
+})
+
 test('a partial batch uses the normal host lookup only for missing workspace ids', async () => {
   const host = await start({
     workspaces: list(row('working', false), row('inactive', false, { id: 'identity:project' })),
@@ -511,7 +585,7 @@ test('identical names have distinct path labels and retain their own navigation 
     { ...source, worktreeId: 'front', address: { worktree: 'front' }, path: 'D:\\Documents\\Front\\my-project' }
   ] })
   const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources }))
-  await start({ remote, workspaces: list() })
+  await start({ remote, workspaces: list(), now: afterSample })
   const section = (await fresh()).environments.find((s) => s.id === workEnv.id)!
   assert.equal(section.active[0]?.location, 'Project/my-project')
   assert.equal(section.older[0]?.location, 'Front/my-project')
@@ -521,7 +595,7 @@ test('identical names have distinct path labels and retain their own navigation 
 
 test('paired environments get their own named sections', async () => {
   const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
-  const host = await start({ remote, settings: { environments: 'local = 🏠 집\norca-Work = 🏢 회사' } })
+  const host = await start({ remote, now: afterSample, settings: { environments: 'local = 🏠 집\norca-Work = 🏢 회사' } })
   const snap = await fresh()
   assert.deepEqual(snap.environments.map((s) => [s.name, s.here]), [['🏠 집', true], ['🏢 회사', false]])
   const work = snap.environments[1]!
@@ -689,7 +763,7 @@ test('work that stops in a paired environment shows as done, and stays so while 
     if (step === 'down') throw new Error('runtime unavailable')
     return { envs: [workEnv], sources: rows() }
   })
-  await start({ remote })
+  await start({ remote, now: afterSample })
   const id = remoteId('e-work', 'identity:wt2:local:5e21')
   assert.deepEqual((await fresh()).environments[1]!.active.map((i) => [i.id, i.status]), [[id, 'working']])
   step = 'stopped'

@@ -110,17 +110,17 @@ test('only visible completions are acknowledged, including an explicitly searche
   assert.deepEqual(panel.errors, [])
 })
 
-test('the opened completion remains clickable and its own close button only folds that visit', async () => {
+test('clearing a recent follow-up removes the gray dot and keeps the workspace listed', async () => {
   const opened: string[] = []
-  const folded: unknown[] = []
+  const dismissed: unknown[] = []
   const row = afterOpening.environments[0]!.active[1]!
   const host = mockHost({ requests: {
     'focus.list': () => showcase,
     'focus.open': ({ id }) => { opened.push(id); return { opened: true } },
     'focus.dismissSeen': (request) => {
-      folded.push(request)
+      dismissed.push(request)
       return { ...afterOpening, environments: afterOpening.environments.map((section) => ({
-        ...section, active: section.active.filter((item) => item.id !== request.id)
+        ...section, active: section.active.map((item) => item.id === request.id ? { ...item, status: 'idle' as const } : item)
       })) }
     }
   } })
@@ -134,10 +134,12 @@ test('the opened completion remains clickable and its own close button only fold
   assert.equal(panel.find({ type: 'Text', text: row.title })?.props.tone, undefined)
   assert.equal(panel.find({ type: 'Button', text: '완료 1개 확인' }), null)
   await panel.press(button)
-  await panel.press({ type: 'IconButton', label: `${row.title} 비활성으로 접기` })
-  assert.deepEqual(folded, [{ id: row.id, seenAt: row.seenAt }])
+  const clear = { type: 'IconButton', label: `${row.title} 이어가기 표시 지우기` }
+  await panel.press(clear)
+  assert.deepEqual(dismissed, [{ id: row.id, seenAt: row.seenAt }])
   assert.deepEqual(opened, [row.id, row.id])
-  assert.equal(panel.find({ type: 'Text', text: row.title }), null)
+  assert.equal(panel.find({ type: 'Text', text: row.title })?.props.muted, true)
+  assert.equal(panel.find(clear), null)
   assert.deepEqual(panel.errors, [])
 })
 
@@ -151,6 +153,106 @@ test('a failed bulk action leaves the list available for another attempt', async
   assert.ok(panel.find({ text: /Could not save changes/ }))
   assert.ok(panel.find({ text: 'web · Dark mode tokens' }))
   assert.ok(!panel.find({ type: 'Button' })?.props.disabled)
+})
+
+test('× first reviews the machine and path, then needs two explicit confirmations, either can cancel', async () => {
+  const calls: string[] = []
+  const host = mockHost({ requests: {
+    'focus.list': () => showcase,
+    'focus.reviewClose': ({ id }) => {
+      calls.push(id)
+      return { token: 'first', machine: 'Work', title: 'api', path: '/work/api', count: 2, names: ['Build', 'Tests'] }
+    },
+    'focus.cancelClose': ({ token }) => { calls.push('cancel-' + token); return null },
+    'focus.confirmClose': ({ token }) => { calls.push(token); return { token: 'second' } },
+    'focus.executeClose': ({ token }) => { calls.push(token); return { total: 2, closed: 2, uncertain: false } }
+  } })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  const close = { type: 'IconButton', label: 'Close api · Fix login redirect…' }
+  const cancel = { type: 'Button', text: 'Cancel' }
+  const next = { type: 'Button', text: 'Stop terminals only…' }
+  const stop = { type: 'Button', text: 'Stop 2 terminals' }
+  await panel.press(close)
+  assert.ok(panel.find({ text: 'Work · api' }))
+  assert.ok(panel.find({ text: '/work/api' }))
+  assert.equal(panel.find(stop), null)
+  await panel.press(cancel)
+  await panel.press(close)
+  await panel.press(next)
+  assert.ok(panel.find(stop))
+  await panel.press(cancel)
+  assert.deepEqual(calls, ['s3', 'cancel-first', 's3', 'first', 'cancel-second'])
+  await panel.press(close)
+  await panel.press(next)
+  await panel.press(stop)
+  assert.deepEqual(calls.slice(-3), ['s3', 'first', 'second'])
+  assert.ok(panel.find({ type: 'Callout', label: '2 of 2 terminals stopped' }) || panel.find({ type: 'Callout' })?.props.title === '2 of 2 terminals stopped')
+  assert.equal(panel.find({ type: 'Button', text: 'Back to Focus' }), null)
+  assert.ok(panel.find(close))
+  assert.deepEqual(panel.errors, [])
+})
+
+test('an idle checkout can be removed only through the dedicated second confirmation', async () => {
+  const calls: string[] = []
+  const home = showcase.environments[0]!
+  const row = { ...home.active[2]!, status: 'idle' as const }
+  const host = mockHost({ requests: {
+    'focus.list': () => ({ ...showcase, environments: [{ ...home, active: [row] }] }),
+    'focus.reviewClose': () => ({ token: 'first', machine: 'Work', title: 'api', path: '/work/api',
+      count: 0, names: [], checkoutBranch: 'topic' }),
+    'focus.confirmClose': ({ action }) => { calls.push(action); return { token: 'second' } },
+    'focus.executeClose': ({ token }) => { calls.push(token); return { removed: true, total: 0, closed: 0, uncertain: false } }
+  } })
+  panel = await mount(panelModule, { host, locale: 'ko' })
+  await panel.press({ type: 'IconButton', label: `${row.title} 작업공간 닫기…` })
+  assert.equal(panel.find({ type: 'Button', text: '터미널만 종료…' }), null)
+  assert.equal(panel.find({ type: 'Button', text: '체크아웃 폴더 삭제' }), null)
+  await panel.press({ type: 'Button', text: '작업공간 삭제…' })
+  assert.deepEqual(calls, ['remove'])
+  assert.ok(panel.find({ text: '/work/api' }))
+  await panel.press({ type: 'Button', text: '체크아웃 폴더 삭제' })
+  assert.deepEqual(calls, ['remove', 'second'])
+  assert.equal(panel.find({ type: 'Callout' })?.props.title, '작업공간 삭제 완료')
+  assert.ok(panel.find({ type: 'IconButton', label: '검색 및 필터' }))
+  assert.equal(panel.find({ type: 'Button', text: '목록으로' }), null)
+})
+
+test('a failed review and a partial stop leave the list usable with a dismissible warning', async () => {
+  let attempts = 0
+  const host = mockHost({ requests: {
+    'focus.list': () => showcase,
+    'focus.reviewClose': () => {
+      if (!attempts++) throw new Error('changed')
+      return { token: 'one', machine: 'Work', title: 'api', path: '/work/api', count: 2, names: ['Build', 'Tests'] }
+    },
+    'focus.confirmClose': () => ({ token: 'two' }),
+    'focus.executeClose': () => ({ total: 2, closed: 1, uncertain: true })
+  } })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  const close = { type: 'IconButton', label: 'Close api · Fix login redirect…' }
+  await panel.press(close)
+  assert.equal(panel.find({ type: 'Callout' })?.props.title, 'Request interrupted')
+  await panel.press(close)
+  await panel.press({ type: 'Button', text: 'Stop terminals only…' })
+  await panel.press({ type: 'Button', text: 'Stop 2 terminals' })
+  assert.equal(panel.find({ type: 'Callout' })?.props.title, '1 of 2 terminals stopped')
+  assert.ok(panel.find(close))
+  await panel.press({ type: 'IconButton', label: 'Dismiss notice' })
+  assert.equal(panel.find({ type: 'Callout' }), null)
+})
+
+test('a linked project gives its idle bot a spinner and appears in the working filter', async () => {
+  const bot = { ...botActivity.bots.folded[0]!, title: 'Editor', name: 'Editor',
+    linked: [{ title: 'Project name', status: 'working' as const, since: Date.now() }] }
+  const data = { ...botActivity, bots: { pinned: [bot], active: [], folded: [] } }
+  panel = await mount(panelModule, { host: hostWith(data), locale: 'en' })
+  assert.equal(panel.findAll({ type: 'Spinner' }).length, 2)
+  assert.ok(panel.find({ type: 'Text', text: 'Project name' }))
+  await panel.press(searchButton)
+  await panel.select(filter, 'working')
+  assert.ok(panel.find({ type: 'Text', text: 'Editor' }))
+  await panel.select(filter, 'idle')
+  assert.equal(panel.find({ type: 'Text', text: 'Editor' }), null)
 })
 
 test('quiet overflow matches are shown only for the matching query and filter', async () => {
@@ -185,12 +287,21 @@ test('lists each environment; a busy one is open, quiet and unreachable ones are
 test('quiet rows 3 days or older sit in a closed fold that remembers being opened', async () => {
   panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
   assert.equal(panel.find({ text: 'web · Old idle branch' }), null)
-  assert.ok(panel.find({ text: /▸ Quiet 3/ }))
+  assert.equal(panel.find({ type: 'Button', text: /Quiet 3 · 3d\+\s+Show/ })?.props.icon, 'expand')
   await panel.press({ role: 'button', text: /Quiet 3/ })
-  assert.ok(panel.find({ text: /▾ Quiet 3/ }))
+  assert.equal(panel.find({ type: 'Button', text: /Quiet 3 · 3d\+\s+Hide/ })?.props.icon, 'collapse')
   assert.ok(panel.find({ text: 'web · Old idle branch' }))
   assert.ok(panel.find({ text: '2 more not listed' }))
   assert.deepEqual(panel.persisted.plugin['focus.view'], { env: {}, older: { local: true }, bots: null })
+})
+
+test('a recent idle workspace stays above the fold and opening Quiet shows only older rows', async () => {
+  panel = await mount(panelModule, { host: hostWith(showcase), locale: 'en' })
+  assert.ok(panel.find({ text: 'my-project' }))
+  assert.equal(panel.find({ text: 'server-task · main' }), null)
+  await panel.press({ role: 'button', text: /Quiet 1 · 3d\+/ })
+  assert.ok(panel.find({ text: 'server-task · main' }))
+  assert.equal(panel.findAll({ type: 'Text', text: 'my-project' }).length, 1)
 })
 
 test('a fold state saved by the previous version still draws', async () => {
@@ -240,7 +351,7 @@ test('pinned bots are listed, the rest fold, and the buttons move a bot across',
   assert.equal(panel.findAll({ type: 'IconButton', label: 'Keep on top' }).length, 2) // the two rows of the open home section
   await panel.press(panel.findAll({ type: 'ListItem', text: '⭐' })[0]!)
   await panel.toggle(fold('Other bots 2'))
-  assert.ok(panel.find({ text: 'Star a bot to keep it listed outside this fold.' }))
+  assert.ok(panel.find({ text: '감사봇' }))
   // The fold lists 감사봇, then 유튜브봇.
   await panel.press(panel.findAll({ type: 'IconButton', label: 'Keep on top' })[1]!)
   assert.deepEqual(log.pins, [['bot-1', false], ['bot-3', true]])
@@ -434,12 +545,14 @@ test('projects and bots reserve the same time, dismiss and star columns in every
   assert.equal(home?.node.children?.length ?? 0, 0)
 })
 
-test('the fold header is the smallest muted text, not a full-size title', async () => {
-  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'en' })
-  const header = panel.find({ text: /▸ Quiet 3/ })
+test('Quiet is an outlined Korean action and tells the user how to collapse it again', async () => {
+  panel = await mount(panelModule, { host: hostWith(threeEnvironments), locale: 'ko' })
+  const header = panel.find({ type: 'Button', text: /Quiet 3 · 3일 이상\s+펼치기/ })
   assert.ok(header)
-  assert.equal(header.props.size, 'xs')
-  assert.equal(header.props.muted, true)
+  assert.equal(header.props.variant, 'outline')
+  await panel.press(header)
+  await panel.press({ type: 'Button', text: /접기/ })
+  assert.equal(panel.find({ text: 'web · Old idle branch' }), null)
 })
 
 test('a bot with a mascot shows the picture; one without shows its initial', async () => {
