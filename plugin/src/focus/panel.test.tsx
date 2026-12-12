@@ -1,5 +1,5 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
-import { afterOpening, showcase, threeEnvironments } from './fixtures'
+import { afterOpening, botActivity, showcase, threeEnvironments } from './fixtures'
 import type { Completion, FocusSnapshot } from './model'
 import * as panelModule from './panel'
 
@@ -125,9 +125,11 @@ test('the opened completion remains clickable and its own close button only fold
   } })
   panel = await mount(panelModule, { host, locale: 'ko' })
   const button = { role: 'button', text: /Dark mode tokens/ }
+  assert.equal(panel.find({ type: 'Text', text: '✓' })?.props.tone, 'success')
   await panel.press(button)
   await panel.post('focus.changed', afterOpening)
-  assert.ok(panel.find({ type: 'Text', text: '✓' }))
+  assert.equal(panel.find({ type: 'Text', text: '✓' }), null)
+  assert.ok(panel.findAll({ type: 'Text', text: '●' }).some((dot) => dot.props.muted && dot.props.tone === 'neutral'))
   assert.equal(panel.find({ type: 'Text', text: row.title })?.props.tone, undefined)
   assert.equal(panel.find({ type: 'Button', text: '완료 1개 확인' }), null)
   await panel.press(button)
@@ -229,7 +231,31 @@ test('pinned bots are listed, the rest fold, and the buttons move a bot across',
   assert.deepEqual(panel.errors, [])
 })
 
-test('a row tells its status by color only: no status word, a colored dot and title', async () => {
+test('completion check and running spinners share a fixed 16px slot with the seen dot', async () => {
+  panel = await mount(panelModule, { host: hostWith(botActivity), locale: 'en' })
+  const slots = nodes().filter(({ node }) => node.type === 'Box' && node.props?.width === 16 && node.props.height === 16)
+  // The tree includes the idle bot inside the closed fold.
+  assert.equal(slots.length, 5)
+  assert.equal(slots.filter(({ node }) => node.props?.border === 'success').length, 1)
+  assert.equal(slots.filter(({ node }) => (node.children?.[0] as Node)?.type === 'Spinner').length, 2)
+  assert.equal(panel.find({ type: 'Text', text: '●' })?.props.muted, true)
+})
+
+test('active bots stay above the fold and linked workspaces can be found by bot and path', async () => {
+  const log = { opened: [] as string[], pins: [] as [string, boolean][] }
+  panel = await mount(panelModule, { host: hostWith(botActivity, log), locale: 'en' })
+  assert.equal(isOpen('Other bots 1'), false)
+  assert.ok(panel.find({ text: 'Morning report' }))
+  await panel.press({ role: 'button', text: /Daily bot/ })
+  await panel.press(searchButton)
+  await panel.type(searchBox, 'editor web/api')
+  assert.ok(panel.find({ text: 'Web/api' }))
+  assert.equal(panel.find({ text: 'Mobile/api' }), null)
+  await panel.press({ role: 'button', text: /Editor · api/ })
+  assert.deepEqual(log.opened, ['chat', 'api-web'])
+})
+
+test('a row shows a colored mark and title without a status word', async () => {
   const done = { ...threeEnvironments.environments[0]!.active[1]!, id: 'w9', title: 'web · Dark mode tokens', status: 'done' as const }
   const snapshot = { ...threeEnvironments, environments: [{ ...threeEnvironments.environments[0]!, active: [...threeEnvironments.environments[0]!.active, done] }] }
   panel = await mount(panelModule, { host: hostWith(snapshot), locale: 'en' })

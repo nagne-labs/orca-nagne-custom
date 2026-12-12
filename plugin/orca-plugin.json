@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "Focus groups live workspaces by machine, folds quiet ones away, and keeps starred workspaces and bots on top. The status bar shows totals and up to three shortcuts to workspaces that open in this window.",
   "license": "MIT",
   "engines": {
@@ -142,7 +142,7 @@
       {
         "key": "notifyOnInput",
         "title": "Desktop notification when an agent needs input",
-        "description": "Notify once when a workspace starts waiting for you. Includes paired workspaces and starred bots.",
+        "description": "Notify once when a workspace starts waiting for you. Includes paired workspaces and active bots.",
         "type": "boolean",
         "default": false
       },

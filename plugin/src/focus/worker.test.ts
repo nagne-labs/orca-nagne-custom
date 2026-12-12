@@ -40,6 +40,7 @@ async function start(options: {
   settings?: Record<string, unknown>
   storage?: Record<string, unknown>
   remote?: RemoteSource
+  activity?: () => Promise<unknown>
   workspaces?: unknown
   projects?: unknown[]
 } = {}) {
@@ -57,7 +58,7 @@ async function start(options: {
   worker = await mountWorker(
     {
       default: (orca: OrcaWorkerApi) => {
-        feature = activateFocus(orca, { remote: options.remote })
+        feature = activateFocus(orca, { remote: options.remote, activity: options.activity })
       },
       deactivate: () => feature?.dispose()
     },
@@ -414,15 +415,18 @@ test('quiet workspaces of a project hidden in the sidebar are left out', async (
   assert.deepEqual(quietOf(snap.environments[0]).map((i) => i.id), ['ws-1'])
 })
 
-test('bots fold away until pinned; a pin is kept and counts toward the status bar', async () => {
+test('a live bot surfaces without a star and a pin does not double count it', async () => {
   const host = await start({ workspaces: list(row('inactive', false), bot('b1', '비서', 'working'), bot('b2', '감사봇')) })
+  host.respond('agents.list', ({ workspaceId }: { workspaceId: string }) => workspaceId === 'b1' ? agents : { agents: [] })
   let snap = await fresh()
   assert.deepEqual(snap.bots.pinned, [])
-  assert.deepEqual(snap.bots.folded.map((b) => b.title), ['비서', '감사봇'])
-  assert.deepEqual(snap.counts, { working: 0, input: 0, done: 0, seen: 0 })
+  assert.deepEqual(snap.bots.active?.map((b) => b.title), ['비서'])
+  assert.deepEqual(snap.bots.folded.map((b) => b.title), ['감사봇'])
+  assert.deepEqual(snap.counts, { working: 1, input: 0, done: 0, seen: 0 })
 
   snap = await worker!.request('focus.pin', { id: 'b1', pinned: true })
   assert.deepEqual(snap.bots.pinned.map((b) => b.title), ['비서'])
+  assert.deepEqual(snap.bots.active, [])
   assert.deepEqual(snap.bots.folded.map((b) => b.title), ['감사봇'])
   assert.equal(snap.counts.working, 1)
   assert.deepEqual(host.data().storage['focus.pins'], ['b1'])
@@ -430,6 +434,88 @@ test('bots fold away until pinned; a pin is kept and counts toward the status ba
   snap = await worker!.request('focus.pin', { id: 'b1', pinned: false })
   assert.deepEqual(snap.bots.pinned, [])
   assert.deepEqual(host.data().storage['focus.pins'], [])
+})
+
+test('a shell-free chat moves from working through waiting to a retained result in the desktop batch', async () => {
+  let state = 'working'
+  const id = 'folder:chat'
+  const host = await start({
+    settings: { notifyOnInput: true },
+    workspaces: list(bot(id, 'Chat'), row('inactive', false, { id: 'identity:project' })),
+    activity: async () => ({ worktrees: [
+      { ...psResult.worktrees[3], worktreeId: id, unread: false, agents: [
+        { address: 'orca_session_id:chat', state, conversationName: 'Daily recap', stateStartedAt: LAST }
+      ] },
+      { ...psResult.worktrees[2], identity: { key: 'project' }, bot: 'Editor' }
+    ] })
+  })
+  let snap = await fresh()
+  assert.equal(snap.bots.active?.[0]?.summary, 'Daily recap')
+  assert.equal(snap.environments[0]?.active[0]?.botName, 'Editor')
+  assert.equal(snap.counts.working, 2)
+  state = 'waiting'
+  assert.equal((await fresh()).counts.input, 1)
+  assert.equal((await fresh()).counts.input, 1)
+  assert.equal(host.callsOf('notifications.show').length, 1)
+  state = 'done'
+  assert.equal((await fresh()).bots.active?.[0]?.status, 'done')
+  await worker!.request('focus.open', { id })
+  snap = await fresh()
+  assert.equal(snap.bots.active?.[0]?.status, 'seen')
+  const folded = await worker!.request('focus.dismissSeen', { id, seenAt: snap.bots.active![0]!.seenAt! })
+  assert.equal(folded.bots.folded[0]?.status, 'idle')
+  assert.equal(host.callsOf('agents.list').length, 0)
+})
+
+test('a partial batch uses the normal host lookup only for missing workspace ids', async () => {
+  const host = await start({
+    workspaces: list(row('working', false), row('inactive', false, { id: 'identity:project' })),
+    activity: async () => ({ worktrees: [{ ...psResult.worktrees[0], identity: { key: 'project' } }] })
+  })
+  assert.equal((await fresh()).counts.working, 1)
+  assert.ok(host.callsOf('workspace.list').some((args) => (args as { includeStatus: boolean }).includeStatus))
+  assert.deepEqual(host.callsOf('agents.list'), [{ workspaceId: 'ws-1' }])
+})
+
+test('a cold list can open a local completion before the paired read finishes', async () => {
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const { remote } = fakeRemote(async () => {
+    await pending
+    return { envs: [workEnv], sources: sourcesFromPs(workEnv.id, psResult) }
+  })
+  const host = await start({ remote, workspaces: list(row('done', true)) })
+  host.respond('agents.list', { agents: [] })
+  const timeout = setTimeout(release, 2000)
+  try {
+    const local = await worker!.request('focus.list', {})
+    assert.equal(local.loadingPaired, true)
+    assert.equal(local.environments.length, 1)
+    assert.ok(local.environments[0]?.active[0]?.completion)
+    await worker!.request('focus.open', { id: 'ws-1' })
+  } finally {
+    clearTimeout(timeout)
+    release()
+  }
+  const full = await fresh()
+  assert.equal(full.loadingPaired, undefined)
+  assert.equal(full.environments.length, 2)
+  assert.equal(full.environments[0]?.active[0]?.status, 'seen')
+})
+
+test('identical names have distinct path labels and retain their own navigation targets', async () => {
+  const source = psResult.worktrees[0]!
+  const sources = sourcesFromPs(workEnv.id, { worktrees: [
+    { ...source, status: 'working', sidebarStatus: 'working' },
+    { ...source, worktreeId: 'front', address: { worktree: 'front' }, path: 'D:\\Documents\\Front\\my-project' }
+  ] })
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources }))
+  await start({ remote, workspaces: list() })
+  const section = (await fresh()).environments.find((s) => s.id === workEnv.id)!
+  assert.equal(section.active[0]?.location, 'Project/my-project')
+  assert.equal(section.older[0]?.location, 'Front/my-project')
+  await worker!.request('focus.open', { id: section.older[0]!.id })
+  assert.deepEqual(opened, ['e-work front'])
 })
 
 test('paired environments get their own named sections', async () => {
@@ -463,7 +549,7 @@ test('a paired worktree reveals the current terminal on this desktop without act
   const work = (await fresh()).environments[1]!.active[0]!
   assert.equal(work.id, remoteId('e-work', 'identity:wt2:local:5e21'))
   assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: true })
-  assert.deepEqual(cli.filter((args) => args[0] === 'terminal' || args.includes('activate')), [
+  assert.deepEqual(cli.filter((args) => args.includes('--worktree') || args.includes('activate')), [
     ['terminal', 'list', '--environment', 'e-work', '--worktree', 'identity:wt2:local:5e21']
   ])
   assert.deepEqual(targets, [{
@@ -491,6 +577,7 @@ test('a slow paired lookup cannot undo a newer local selection', async () => {
   const remote = createCliRemote('orca', async (_bin, args) => {
     if (args[0] === 'environment') return { environments: [workEnv] }
     if (args[0] === 'worktree') return psResult
+    if (!args.includes('--worktree')) return { terminals: [] }
     started()
     await new Promise<void>((resolve) => { resume = resolve })
     return { terminals: [] }

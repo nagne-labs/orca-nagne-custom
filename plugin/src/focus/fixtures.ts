@@ -206,6 +206,26 @@ export const threeEnvironments: FocusSnapshot = {
   generatedAt: NOW
 }
 
+/** Live bot chat, bot-linked project and two checkouts with the same title. */
+export const botActivity: FocusSnapshot = {
+  environments: [{
+    id: 'local', name: 'Desktop', here: true, error: null, pinned: [], older: [], olderHidden: 0,
+    active: [
+      item('api-web', 'api', 'working', { botName: 'Editor', location: 'Web/api' }),
+      item('api-mobile', 'api', 'done', { location: 'Mobile/api', completion: 6 }),
+      item('design', 'Design', 'seen', { seenAt: NOW - min })
+    ]
+  }],
+  bots: {
+    pinned: [],
+    active: [item('chat', 'Daily bot', 'working', { bot: true, summary: 'Morning report' })],
+    folded: [item('idle-chat', 'Archive bot', 'idle', { bot: true })]
+  },
+  counts: { working: 2, input: 0, done: 1, seen: 1 },
+  focused: null,
+  generatedAt: NOW
+}
+
 /** A full panel for the README picture: every kind of row, on three reachable environments. */
 export const showcase: FocusSnapshot = {
   environments: [

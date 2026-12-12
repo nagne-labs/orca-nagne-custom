@@ -17,7 +17,7 @@ is listed; everything quiet folds away.
 
 - **환경별 섹션**: 이 Mac과 페어링한 Orca 서버가 각각 한 섹션입니다(예: 🏠 집, 🏢 회사, 💻 맥북).
   작업이 있는 환경은 펼쳐지고, 조용한 환경은 접힙니다. 손으로 접거나 펼친 상태는 기억합니다.
-- **완료한 작업 이어가기**. 초록색 완료 행을 열면 ✓가 붙고 완료 개수에서 빠집니다. 기본 설정에서는
+- **작업 중에는 회전 표시가, 완료되면 초록색 체크박스가 보입니다.** 행을 열면 회색 점으로 바뀌고 완료 개수에서 빠집니다. 기본 설정에서는
   다른 작업공간으로 이동하거나 Orca를 다시 열어도 이 행이 남습니다. 행을 다시 눌러 작업을 이어가세요.
   작업을 시작하면 같은 행이 작업 중으로 바뀝니다. 오른쪽 ×를 누르면 작업공간을 닫지 않고 비활성으로 접습니다.
   별표로 고정한 행은 고정을 해제한 뒤 접을 수 있습니다.
@@ -30,9 +30,9 @@ is listed; everything quiet folds away.
 - **지금 연 워크스페이스**: Orca에서 지금 보고 있는 워크스페이스의 행은 바탕색으로 강조됩니다.
 - **별(고정)**: 모든 행 오른쪽에 별이 있고, 켜면 노란 ⭐로 바뀝니다. 별을 켠 워크스페이스는 조용해도 그 환경 맨 위에
   항상 보이고, 별을 켠 봇은 봇 접힘 밖에 보입니다. 자주 여는 프로젝트에 켜 두면 됩니다.
-- **봇**: 봇은 `Bots N` 접힘 안에 있고, Orca 왼쪽 사이드바와 같은 그림이 이름 앞에 작게 나옵니다.
-  접어 둔 봇은 상태 표시줄 숫자에 넣지 않습니다.
-- **행 이름**: `프로젝트 · 워크스페이스`로 적어 `main`이 여러 개여도 구분됩니다.
+- **작업 중이거나 입력을 기다리는 봇**은 별표 없이도 목록과 상태 표시줄에 표시됩니다.
+  터미널이 없는 봇 채팅도 포함합니다. 봇에 연결된 프로젝트에서 작업 중이면 해당 행에 봇 이름을 붙입니다.
+- **같은 기기에 이름이 같은 작업공간이 여럿이면** 구분할 수 있는 경로를 함께 표시합니다. 경로로 검색할 수도 있습니다.
 - **알림**: 하단 상태 표시줄의 `Focus` 아이콘 색으로 알립니다. 입력 필요는 주황, 완료 미확인은
   초록, 작업 중은 강조색입니다. 입력 대기와 완료 데스크톱 알림은 각각 설정에서 켤 수 있습니다(기본 꺼짐).
 - **바로가기**는 하단 `Focus` 옆에 입력 필요, 완료, 작업 중 순서로 최대 3개가 표시됩니다.
@@ -49,9 +49,9 @@ is listed; everything quiet folds away.
 - **One section per environment.** This machine (`This PC (name)`, `This Mac (name)`, or the name you give it) is one; each paired Orca server is another. A section
   with live work is open, a quiet one is closed, and a section you open or close by hand stays
   that way.
-- **Live rows are listed.** A workspace shows while an agent in it is working (accent dot), waits
-  for your input (orange `Needs you`), or finished and you have not opened it since (green `Done`).
-- **Return to finished work.** Open a green `Done` row to mark it `Seen` (✓). By default the row
+- **Live rows are listed.** A spinner indicates work in progress, an orange dot signals a request
+  for input, and a green checkbox marks a finished task.
+- **Return to finished work.** Open a green `Done` row to mark it `Seen` (gray dot). By default the row
   stays in the list across workspace switches and restarts. Press it again to continue. New work
   updates the same row. Use × to move it to Quiet while leaving the workspace open. Unstar a
   pinned row first. Closing the last terminal also ends retention.
@@ -60,12 +60,13 @@ is listed; everything quiet folds away.
 - **Stars keep rows on top.** Every row has an outline star; a kept row shows a yellow ⭐. A starred workspace is always listed at the top
   of its section, quiet or not; a starred bot is listed outside the bot fold. Starred rows count
   toward the status bar like live ones.
-- **Bots fold, with their pictures.** `Bots N` holds every bot that is not starred. A bot on this
+- **Running and waiting bots appear above the fold** even without a star or an open terminal.
+  An active linked project shows its bot's name on the project row. A bot on this
   machine whose `bot.json` names one of Orca's mascots shows it before its name. A bot of a paired server
   cannot be read from here, so its picture comes from the `Bot mascots` setting (`bot name = H1`, the
   six default lines are the owner's bots); a bot with no line shows its initial. The 20 mascot files are
   in `assets/mascots` (MIT, from stablyai/orca; see its LICENSE). Folded bots do not count toward the status bar.
-- **Rows read `project · workspace`**, so several `main` checkouts are told apart. Each row has
+- **Rows read `project · workspace`** with a short path when labels match on one host. Each row has
   its status, the agent's task or tab title, and its age. Press a row to open the workspace.
 - **Notifies** through the status bar item `Focus`: warning color when an agent needs you, success
   color when something finished and is unseen, accent while agents work. A desktop notification on
@@ -95,7 +96,7 @@ or an unreachable machine is skipped. Each installation maintains its own Focus 
 | Orca CLI path | empty | Full path of the Orca CLI that reads paired servers. Empty finds it automatically (macOS, Windows). On Windows use `orca.exe`. |
 | Keep a finished row after opening it (minutes) | -1 | Keep opened rows until dismissed. Use 0 to fold immediately or 1–1440 to set a timer. A positive timer also applies to bulk acknowledgments. |
 | Desktop notification when an agent finishes | off | Also show an Orca desktop notification when a row turns done. |
-| Desktop notification when an agent needs input | off | Notify when a workspace starts waiting for you. Includes paired machines and starred bots. Up to three desktop alerts per refresh, with input requests first. |
+| Desktop notification when an agent needs input | off | Notify when a workspace starts waiting for you. Includes paired machines and active bots. Up to three desktop alerts per refresh, with input requests first. |
 
 Example `Environment names` value:
 
@@ -109,7 +110,7 @@ orca-Laptop = 💻 맥북
 
 Up to three buttons beside `Focus` open workspaces in this window. Requests for input (`!`) come
 first, followed by unseen completions (`✓`) and running agents (`●`). Hover over a button to see
-the machine and full workspace title. Paired worktrees and starred bots use the same shortcuts.
+the machine and full workspace title. Paired worktrees and active bots use the same shortcuts.
 Selecting a paired row or shortcut switches this desktop and leaves the other computer's screen
 in place. A hidden slot's command (`focus.go1` through `focus.go3`) has no target.
 
@@ -126,9 +127,12 @@ for you to choose; the `plugin:<key>/<command>` name is read from Orca's code, n
 
 Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
 
+- **Focus shows the cached list or local work first.** Where supported, it opens the panel and
+  reads local activity through Orca's bundled desktop client. The CLI and host API provide fallbacks.
+  A tab label naming another known project is ignored when the terminal inventory is available.
 - **Paired servers are read through the Orca CLI.** The plugin API's `workspace.list` returns
   only this Orca's own workspaces (checked on Orca 1.4.304), so the worker runs
-  `orca worktree ps --environment <id> --json` once a minute per paired server
+  `orca worktree ps` and `orca terminal list` with `--environment <id> --json` once a minute per paired server
   (`src/focus/remote.ts`). This machine updates on Orca's events and the paired servers are read once a
   minute (the only timer; closing a terminal sends no event, so that read also refreshes this machine); a
   paired server can be a minute behind, and work that starts and stops between two reads is missed. The CLI is found inside the

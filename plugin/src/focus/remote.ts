@@ -4,7 +4,7 @@
 // when `workspace.list` and `workspace.open` handle paired hosts everywhere. Only read from a
 // paired CLI. Sending it an activation would change the other computer's window.
 import { execFile } from 'node:child_process'
-import { revealOnDesktop, type DesktopReveal } from './desktop'
+import { inventory, revealOnDesktop, showOnDesktop, type DesktopReveal } from './desktop'
 import type { AgentRow, EnvMeta, Source, WorkspaceRow } from './model'
 
 /** Keep the owner's raw id in the worker. The panel and stored pins use the stable CLI selector. */
@@ -44,6 +44,7 @@ type PsAgent = {
 
 type PsRow = {
   workspaceKind?: string
+  identity?: { key?: string }
   worktreeId?: string
   repoId?: string | null
   repo?: string | null
@@ -51,11 +52,14 @@ type PsRow = {
   branch?: string | null
   displayName?: string
   botHome?: boolean
+  bot?: string
   isArchived?: boolean
   unread?: boolean
   liveTerminalCount?: number
   lastActivityAt?: number | null
+  lastOutputAt?: number | null
   status?: string
+  sidebarStatus?: string
   agents?: PsAgent[]
   address?: { worktree?: string } | null
 }
@@ -79,15 +83,72 @@ function agentsOf(row: PsRow): AgentRow[] {
   return agents
 }
 
+function activityOf(row: PsRow, names: Set<string>, panes: Map<string, Terminal>) {
+  const agents = agentsOf(row)
+  let conflictingTitle = false
+  for (const agent of agents) {
+    if (!agent.terminalId || !row.repo || row.botHome) continue
+    const pane = panes.get(agent.terminalId)
+    if (!pane || !row.worktreeId || pane.worktreeId !== row.worktreeId) continue
+    // A restored tab can still name a different project. Never move its state to that
+    // project, or let a previously cached conversation title reappear on a retained row.
+    const parts = pane.title?.split(' | ')
+    const label = parts && parts.length > 1 ? parts.at(-1)?.trim() : null
+    if (label && label !== row.repo && names.has(label)) {
+      if (agent.task?.title === agent.title || agent.task?.title === pane.title) agent.task = null
+      agent.title = null
+      conflictingTitle = true
+    }
+  }
+  const terminalCount = row.liveTerminalCount ?? 0
+  const state = row.status && STATES.has(row.status) ? row.status : 'inactive'
+  // A live workspace can have no agent handle yet. Require the independent sidebar signal
+  // before trusting such a status, so a closed CLI session cannot leave a ghost spinner.
+  const busy = state === 'working' || state === 'permission'
+  const confirmed = busy && row.sidebarStatus === state && (terminalCount > 0 || row.botHome)
+  const agentsKnown = Array.isArray(row.agents) && !(confirmed && !agents.some((a) => a.state !== 'done'))
+  return {
+    agents, agentsKnown, conflictingTitle,
+    botName: row.bot?.trim() || undefined,
+    status: {
+      state: state as NonNullable<WorkspaceRow['status']>['state'],
+      unread: row.unread === true, terminalCount, lastActivityAt: row.lastOutputAt ?? row.lastActivityAt ?? null
+    }
+  }
+}
+
+function activityRows(result: unknown) {
+  const { worktrees, terminals } = (result ?? {}) as { worktrees?: PsRow[]; terminals?: Terminal[] }
+  if (!Array.isArray(worktrees)) return []
+  const rows = worktrees.filter((row) => !row.isArchived)
+  const names = new Set(rows.map((row) => row.repo ?? ''))
+  const panes = new Map<string, Terminal>()
+  if (Array.isArray(terminals)) {
+    for (const pane of terminals) if (pane.handle && !pane.orphaned) panes.set(pane.handle, pane)
+  }
+  return rows.map((row) => ({ row, activity: activityOf(row, names, panes) }))
+}
+
+/** Join the desktop activity batch to workspace.list by the same exact id Orca uses. */
+export function localActivityFromPs(result: unknown) {
+  const byId = new Map<string, ReturnType<typeof activityOf>>()
+  for (const { row, activity } of activityRows(result)) {
+    if (!row.worktreeId || !row.status || !STATES.has(row.status) || !Array.isArray(row.agents) ||
+      typeof row.liveTerminalCount !== 'number' || typeof row.unread !== 'boolean') continue
+    const id = row.identity?.key && !row.worktreeId.startsWith('folder:') ? `identity:${row.identity.key}` : row.worktreeId
+    byId.set(id, activity)
+  }
+  return byId
+}
+
 /** Maps the `result` of `orca worktree ps --environment <id> --json` to the model's rows. */
 export function sourcesFromPs(envId: string, result: unknown): PairedSource[] {
-  const rows = (result as { worktrees?: PsRow[] } | null)?.worktrees
-  if (!Array.isArray(rows)) return []
   const sources: PairedSource[] = []
-  for (const row of rows) {
+  for (const { row, activity } of activityRows(result)) {
     const selector = row.address?.worktree ?? row.worktreeId
-    if (!selector || row.isArchived) continue
+    if (!selector) continue
     const bot = row.botHome === true
+    const { status, ...details } = activity
     const ws: WorkspaceRow = {
       id: remoteId(envId, selector),
       kind: row.workspaceKind === 'git' ? 'worktree' : 'folder',
@@ -97,14 +158,9 @@ export function sourcesFromPs(envId: string, result: unknown): PairedSource[] {
       path: row.path ?? '',
       branch: row.branch?.replace(/^refs\/heads\//, '') || null,
       hostId: `runtime:${encodeURIComponent(envId)}`,
-      status: {
-        state: (row.status && STATES.has(row.status) ? row.status : 'inactive') as NonNullable<WorkspaceRow['status']>['state'],
-        unread: row.unread === true,
-        terminalCount: row.liveTerminalCount ?? 0,
-        lastActivityAt: row.lastActivityAt || null
-      }
+      status
     }
-    sources.push({ env: envId, ws, worktreeId: row.worktreeId, agents: agentsOf(row), agentsKnown: Array.isArray(row.agents), bot })
+    sources.push({ env: envId, ws, worktreeId: row.worktreeId, bot, ...details })
   }
   return sources
 }
@@ -160,6 +216,7 @@ type Terminal = {
   leafId?: string | null
   orphaned?: boolean
   connected?: boolean
+  title?: string
 }
 
 export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun = runCli, reveal: DesktopReveal = revealOnDesktop): RemoteSource {
@@ -172,7 +229,10 @@ export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun =
       const envs = await Promise.all(
         paired.map(async (env): Promise<EnvMeta> => {
           try {
-            const result = await run(cli, ['worktree', 'ps', '--environment', env.id, '--limit', '500'])
+            const result = await inventory(
+              run(cli, ['worktree', 'ps', '--environment', env.id, '--limit', '500']),
+              run(cli, ['terminal', 'list', '--environment', env.id, '--limit', '500'])
+            )
             sources.push(...sourcesFromPs(env.id, result))
             return { id: env.id, name: env.name, error: null }
           } catch (error) {
@@ -208,6 +268,14 @@ export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun =
       })
     },
     async showPanel(override) {
+      if (!override?.trim() && run === runCli) {
+        try {
+          await showOnDesktop(PANEL_PLUGIN)
+          return
+        } catch {
+          // Older desktops still support the CLI route.
+        }
+      }
       await run(override?.trim() || defaultCli, ['plugin', 'open', PANEL_PLUGIN, '--panel', 'focus'])
     }
   }
