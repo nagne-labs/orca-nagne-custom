@@ -52,9 +52,10 @@ const SNAPSHOT_KEY = 'focus.snapshot'
  * This machine is refreshed by Orca's events (agent status, workspace changed, created,
  * removed), but closing a terminal sends none (checked on Orca 1.4.304: a terminal created and closed in a
  * workspace produced no event), and a paired server's events never reach a plugin. So once a minute the paired
- * servers are enumerated through the CLI. Visible panels also request faster status updates.
+ * servers are enumerated through the CLI. User actions can recheck a single host in between.
  */
 const HEARTBEAT_MS = 60_000
+const HOST_CACHE_MS = 15_000
 const DEBOUNCE_MS = 100
 
 type Stored = {
@@ -175,7 +176,9 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
   remote?: RemoteSource
   avatars?: AvatarSource
   activity?: () => Promise<unknown>
+  now?: () => number
 } = {}): { dispose(): void } {
+  const clock = deps.now ?? Date.now
   let snapshot: FocusSnapshot | null = null
   let quietOverflow: FocusItem[] | undefined
   let previousDone = new Set<string>()
@@ -190,6 +193,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
   let finished: FinishedMemory = {}
   let pins: string[] = []
   let loading: Promise<void> | undefined
+  let savedState = ''
   /** The workspace Orca shows now; undefined until Orca says. */
   let focused: string | null | undefined
   let remote: RemoteRead = NO_REMOTE
@@ -197,8 +201,8 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
   let navigation = 0
   let remoteRead = false
   let remoteRunning: Promise<void> | null = null
-  let polling = false
-  let lastInventoryAt = 0
+  const readingHosts = new Set<string>()
+  const checkedAt = new Map<string, number>()
   let running: Promise<FocusSnapshot> | null = null
   let again = false
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -218,6 +222,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     ])
     const stored = state as Stored | null
     if (stored) {
+      savedState = JSON.stringify(stored)
       seen = stored.seen ?? {}
       previousDone = new Set(stored.done ?? [])
       previousInput = new Set(stored.input ?? [])
@@ -249,42 +254,47 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
         remote = { envs: known.map(({ id, name }) => ({ id, name, error: message })), sources: [] }
       } finally {
         remoteRead = true
-        lastInventoryAt = Date.now()
+        checkedAt.clear()
+        for (const env of remote.envs) checkedAt.set(env.id, clock())
         remoteRunning = null
       }
     })()
     return remoteRunning
   }
 
-  /** The full read owns discovery and removal. A slow poll cannot undo a newer inventory,
-   * transfer state across checkouts, or turn missing rows into completions. */
-  async function pollPaired(): Promise<void> {
-    const poll = deps.remote?.poll
-    if (!poll || polling || remoteRunning || !remoteRead || !remote.envs.length || disposed) return
+  /** Refresh an existing host on demand. Only a full inventory can add or remove rows. */
+  async function refreshHost(id: string): Promise<void> {
+    if (!deps.remote?.readActivity || readingHosts.has(id) || remoteRunning || !remoteRead || disposed) return
+    if (!remote.envs.some((e) => e.id === id && !e.error)) return
+    const last = checkedAt.get(id)
+    if (last !== undefined && clock() - last < HOST_CACHE_MS) return
     const before = remote
-    polling = true
+    readingHosts.add(id)
+    checkedAt.set(id, clock())
     try {
       const settings = await readSettings(orca)
-      if (!settings.pairedEnvironments) return
-      await Promise.all(before.envs.filter((e) => !e.error).map(async ({ id }) => {
-        const batch = await poll(id, settings.orcaCli).then(localActivityFromPs).catch(() => null)
-        if (!batch?.size || disposed || remoteRunning || remote !== before) return
-        let changed = false
-        before.sources = before.sources.map((source) => {
-          if (source.env !== id) return source
-          const next = batch.get(selectorOf(id, source.ws.id))
-          if (!next || next.worktreeId !== source.worktreeId) return source
-          const { status, ...activity } = next
-          const updated = { ...source, ...activity, ws: { ...source.ws, status } }
-          if (JSON.stringify(updated) === JSON.stringify(source)) return source
-          changed = true
-          return updated
-        })
-        if (changed) await refresh()
-      }))
+      if (!settings.pairedEnvironments || disposed || remoteRunning || remote !== before) return
+      const batch = await deps.remote.readActivity(id, settings.orcaCli).then(localActivityFromPs).catch(() => null)
+      if (!batch?.size || disposed || remoteRunning || remote !== before) return
+      let changed = false
+      before.sources = before.sources.map((source) => {
+        if (source.env !== id) return source
+        const next = batch.get(selectorOf(id, source.ws.id))
+        if (!next || next.worktreeId !== source.worktreeId) return source
+        const { status, ...activity } = next
+        const updated = { ...source, ...activity, ws: { ...source.ws, status } }
+        if (JSON.stringify(updated) === JSON.stringify(source)) return source
+        changed = true
+        return updated
+      })
+      if (changed) await refresh()
     } finally {
-      polling = false
+      readingHosts.delete(id)
     }
+  }
+
+  function recheck(id: string): void {
+    void refreshHost(id).catch((error) => orca.log(`focus host refresh failed: ${String(error)}`))
   }
 
   async function localSources(): Promise<Source[]> {
@@ -338,7 +348,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     // A cached snapshot stays available during startup. A cold panel gets the local preview below.
     if (!remoteRead && snapshot && !snapshot.loadingPaired) await readRemote()
     const settings = await readSettings(orca)
-    const now = Date.now()
+    const now = clock()
     const mascots = parseMascots(settings.botMascots)
     // A bot on this machine names its own mascot (bot.json); the others get one from the name table.
     const sources = [...(await localSources()), ...remote.sources].map((s) =>
@@ -416,7 +426,12 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
       new Set([...previous].filter(unreadable).concat(items.filter((i) => i.status === status).map((i) => i.id)))
     previousInput = remember(previousInput, 'input')
     previousDone = remember(previousDone, 'done')
-    await orca.storage.set(STATE_KEY, { seen, done: [...previousDone], input: [...previousInput], busy: [...previousBusy], finished, completions })
+    const state = { seen, done: [...previousDone], input: [...previousInput], busy: [...previousBusy], finished, completions }
+    const serialized = JSON.stringify(state)
+    if (savedState !== serialized) {
+      await orca.storage.set(STATE_KEY, state)
+      savedState = serialized
+    }
     const overflowChanged = quietOverflow !== undefined && JSON.stringify(quietOverflow) !== JSON.stringify(overflow)
     quietOverflow = overflow
     await publish(next, settings.statusBarShortcuts, overflowChanged)
@@ -509,7 +524,10 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
       })
       if (!current() || !opened) return false
     }
-    if (item.env !== LOCAL_ENV && current()) focused = item.id
+    if (item.env !== LOCAL_ENV && current()) {
+      focused = item.id
+      recheck(item.env)
+    }
     if (item.completion !== undefined && current()) pendingOpened.set(item.id, item.completion)
     soon()
     return true
@@ -560,8 +578,11 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
 
   orca.panels.handle('focus.list', async (input) => {
     await load()
-    if (input?.progressive && !input.refresh && Date.now() - lastInventoryAt > 5000) {
-      void pollPaired().catch((error) => orca.log(`focus poll failed: ${String(error)}`))
+    if (!input?.refresh && input?.expanded && snapshot) {
+      for (const section of snapshot.environments) {
+        if (section.here || section.error) continue
+        if (input.expanded[section.id] ?? (section.pinned.length + section.active.length > 0)) recheck(section.id)
+      }
     }
     if (input?.refresh) {
       const paired = readRemote()
@@ -572,8 +593,8 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     if (input?.refresh || !snapshot) return refresh()
     return snapshot
   })
-  orca.panels.handle('focus.poll', async () => {
-    await pollPaired()
+  orca.panels.handle('focus.refreshHost', async ({ id }) => {
+    await refreshHost(id)
     return null
   })
   /**

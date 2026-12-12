@@ -15,7 +15,7 @@ export interface RemoteSource {
   /** Every paired environment with its workspaces; an unreachable one comes back with `error`. */
   read(cli?: string): Promise<RemoteRead>
   /** Read activity only for a host already discovered by the full inventory. */
-  poll?(envId: string, cli: string): Promise<unknown>
+  readActivity?(envId: string, cli: string): Promise<unknown>
   /** Look up the current pane, then reveal it on this desktop if the click is still current. */
   open?(source: PairedSource, cli: string, current: () => boolean): Promise<boolean>
   /** Shows this plugin's Focus panel in Orca's right sidebar; opening it twice leaves it open. */
@@ -270,7 +270,7 @@ export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun =
     run(cli, ['terminal', 'list', '--environment', id, '--limit', '500'])
   )
   return {
-    async poll(envId, override) {
+    async readActivity(envId, override) {
       if (!override && run === runCli) {
         const read = readPairedActivity(envId)
         if (read) return read
