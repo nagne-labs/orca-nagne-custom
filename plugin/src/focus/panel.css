@@ -60,9 +60,12 @@ time { font-variant-numeric: tabular-nums; white-space: nowrap }
 .Button { min-height: 30px; justify-content: center; padding: 4px 10px; font-weight: 500; background: var(--soft) }
 .Button[data-variant=ghost] { background: transparent }
 .Button[data-variant=outline], input, select { border: 1px solid var(--line) }
-.Button:has([data-icon=expand], [data-icon=collapse]) { justify-content: flex-start; margin: 4px 0;
-  padding-inline: 10px; font-size: 12px; font-weight: 400; min-height: 30px; white-space: pre }
 .Button:hover { background: var(--hover) }
+.Button:has([data-icon=expand], [data-icon=collapse]) { justify-content: flex-start; margin: 4px 0;
+  padding-inline: 10px; font-size: 12px; font-weight: 400; min-height: 30px; white-space: pre;
+  background: transparent; color: var(--muted); border-color: color-mix(in srgb, var(--fg) 9%, transparent) }
+.Button:has([data-icon=expand], [data-icon=collapse]):is(:hover, :focus-visible) {
+  background: var(--soft); color: var(--fg); border-color: var(--line) }
 .Button[data-tone=danger]:not([data-variant]) { color: white; background: #bd3039 }
 .Badge { border: 1px solid var(--line); line-height: 20px; padding: 0 8px; font-size: 11px;
   font-weight: 500; border-radius: 12px; white-space: nowrap }

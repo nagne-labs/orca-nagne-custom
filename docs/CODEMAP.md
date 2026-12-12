@@ -1,6 +1,6 @@
 # orca-nagne-custom 코드맵
 
-Focus 0.9.6 기준입니다. 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
+Focus 0.9.7 기준입니다. 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
 
 ## 변경할 곳 찾기
 
@@ -9,7 +9,7 @@ Focus 0.9.6 기준입니다. 사용자 안내는 [한국어](../README.ko.md)와
 | 기기별 목록, Quiet, 완료·확인, 정렬, 이름 중복 | [model.ts](../plugin/src/focus/model.ts) · `liveStatus`, `advanceFinished`, `reconcileCompletions`, `advanceSeen`, `buildSnapshot`, `groupByAge`, `locations` | [model.test.ts](../plugin/src/focus/model.test.ts) |
 | 행 표시, 열 너비, 아이콘, 접힘, 검색, 한국어·영어 문구 | [panel.tsx](../plugin/src/focus/panel.tsx) · `Environment`, `Bots`, `StarRow`, `Line`, `StatusMark`, `resultsFor`, `visibleCompletions` | [panel.test.tsx](../plugin/src/focus/panel.test.tsx) |
 | 실제 패널 진입점, DOM, 테마, 마우스·키보드 | [panel.html](../plugin/src/focus/panel.html)에서 [frame.ts](../plugin/src/focus/frame.ts)의 `mount`로 TSX를 그립니다. [panel.css](../plugin/src/focus/panel.css)가 아이콘과 열의 표시 방식을 정합니다. | 설치한 패널에서 마우스·키보드, 좁은 폭과 스크롤 위치 확인 |
-| × 종료·삭제 검토 및 두 번의 확인 | [close-panel.tsx](../plugin/src/focus/close-panel.tsx) · `reviewClose`, `closeScreen`, `closeNotice`와 [close.ts](../plugin/src/focus/close.ts) · `closeTarget`, `checkoutStamp`, `createCloser` | [close.test.ts](../plugin/src/focus/close.test.ts), 패널·워커 통합 테스트 |
+| × 종료·삭제 검토, 두 번의 확인과 삭제 차단 안내 | [close-panel.tsx](../plugin/src/focus/close-panel.tsx) · `reviewClose`, `closeScreen`, `closeNotice`와 [close.ts](../plugin/src/focus/close.ts) · `closeTarget`, `checkoutStamp`, `removalIssue`, `createCloser` | [close.test.ts](../plugin/src/focus/close.test.ts), 패널·워커 통합 테스트 |
 | 로컬·원격 갱신, 알림, 상태 표시줄, 행 전환 | [focus/worker.ts](../plugin/src/focus/worker.ts) · `activateFocus`, `localSources`, `readRemote`, `refreshHost`, `publish`, `updateJumpButtons`, `openRow` | [worker.test.ts](../plugin/src/focus/worker.test.ts) |
 | 작업공간 식별자, CLI 응답, 에이전트 상태, 원격 탭 선택 | [remote.ts](../plugin/src/focus/remote.ts) · `sourcesFromPs`, `localActivityFromPs`, `agentsOf`, `createCliRemote` | [remote.test.ts](../plugin/src/focus/remote.test.ts) |
 | 데스크톱 클라이언트, 현재 창에서 원격 탭 열기 | [desktop.ts](../plugin/src/focus/desktop.ts) · `inventory`, `readDesktopActivity`, `readPairedActivity`, `revealOnDesktop` | 원격 변환 테스트와 작업공간 전환 테스트 |

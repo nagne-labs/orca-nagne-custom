@@ -11,7 +11,11 @@ export type CloseReview = {
   names: string[]
   checkoutBranch?: string
 }
-export type CloseResult = { closed: number; total: number; uncertain: boolean; removed?: boolean }
+export type RemovalIssue = {
+  reason: 'changes' | 'untracked' | 'sessions' | 'locked' | 'submodules' | 'pending' | 'replaced'
+  example?: string
+}
+export type CloseResult = { closed: number; total: number; uncertain: boolean; removed?: boolean; issue?: RemovalIssue }
 
 declare module 'orca' {
   interface PluginRequests {
