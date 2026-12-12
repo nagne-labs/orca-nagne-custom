@@ -41,6 +41,10 @@ export type Source = {
   agents: readonly AgentRow[]
   /** The workspace is an Orca bot's home. */
   bot: boolean
+  /** A linked project's owner. Only the home's own agents determine the bot's status. */
+  botName?: string
+  /** A restored terminal explicitly names another project. Do not reuse its cached title. */
+  conflictingTitle?: boolean
   /** `agents` is Orca's answer for this workspace, not a failed or skipped read. */
   agentsKnown?: boolean
   /** Its project is hidden in Orca's own sidebar. */
@@ -72,6 +76,9 @@ export type FocusItem = {
   name: string
   project: string
   status: FocusStatus
+  botName?: string
+  /** Short path disambiguating identically named checkouts in the same environment. */
+  location?: string
   /** Identifies one completion. A later task in the same workspace gets a different value. */
   completion?: number
   /** Present on a retained row so a stale dismissal cannot affect a newer visit. */
@@ -110,14 +117,17 @@ export type EnvSection = {
 export type BotSection = {
   /** Bots you pulled out; always listed. */
   pinned: FocusItem[]
+  /** Running and waiting bots surface even when the fold is closed. Optional on old snapshots. */
+  active?: FocusItem[]
   /** Every other bot; listed inside the fold. */
   folded: FocusItem[]
 }
 
 export type FocusSnapshot = {
+  loadingPaired?: boolean
   environments: EnvSection[]
   bots: BotSection
-  /** Environment rows and pinned bots. Folded bots are left out on purpose. */
+  /** Environment rows and visible bots. */
   counts: Record<LiveStatus, number>
   /** The workspace Orca shows now on this machine, for the highlight; null when none or unknown. */
   focused: string | null
@@ -159,12 +169,14 @@ export function liveStatus(
   ws: WorkspaceRow,
   agents: readonly AgentRow[] = [],
   /** `agents` is Orca's real answer (an empty list means no agent), not a failed read. */
-  agentsKnown = false
+  agentsKnown = false,
+  bot = isBotWorkspace(ws)
 ): Exclude<LiveStatus, 'seen'> | null {
   // Orca's own `working` / `permission` can outlive the agent: after its terminal is closed, or the
   // agent was left with `exit`, no event clears it. With no live terminal, or an answered agent list
   // without a live agent in it, the state is stale and the workspace is quiet (done if unread).
-  const noTerminal = ws.status?.terminalCount === 0
+  // Structured bot chats report agent activity without owning a shell or PTY.
+  const noTerminal = !bot && ws.status?.terminalCount === 0
   const liveAgent = agents.some((a) => a.state === 'working' || a.state === 'blocked' || a.state === 'waiting')
   const stale = noTerminal || (agentsKnown && !liveAgent)
   const state = stale && (ws.status?.state === 'working' || ws.status?.state === 'permission') ? undefined : ws.status?.state
@@ -393,16 +405,17 @@ export function projectNameOf(ws: WorkspaceRow): string {
 
 function toItem(source: Source, status: FocusStatus, pinned: boolean, now: number, finishedAt?: number): FocusItem {
   const { ws } = source
-  const info = summaryOf(source.agents)
   const lastActivity = ws.status?.lastActivityAt ?? 0
   const project = source.bot ? '' : projectNameOf(ws)
   const live = status === 'working' || status === 'input'
+  const info = summaryOf(live ? source.agents.filter((a) => a.state !== 'done') : source.agents)
   return {
     id: ws.id,
     env: source.env,
     title: titleOf(project, ws.name),
     name: ws.name,
     project,
+    ...(source.botName && !source.bot ? { botName: source.botName } : {}),
     status,
     agent: info.agent,
     summary: info.summary,
@@ -421,10 +434,44 @@ function byUrgency(a: FocusItem, b: FocusItem): number {
   return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.since - a.since || a.title.localeCompare(b.title)
 }
 
+/** Use the shortest distinct directory suffix. Names alone can match several checkouts. */
+function locations(sources: readonly Source[]): Map<string, string> {
+  const groups = new Map<string, WorkspaceRow[]>()
+  for (const { bot, env, ws } of sources) {
+    if (bot || !ws.path) continue
+    const key = JSON.stringify([env, titleOf(projectNameOf(ws), ws.name).toLowerCase()])
+    const group = groups.get(key) ?? []
+    group.push(ws)
+    groups.set(key, group)
+  }
+  const names = new Map<string, string>()
+  for (const rows of groups.values()) {
+    if (rows.length < 2) continue
+    const paths = rows.map((row) => row.path.split(/[\\/]+/).filter(Boolean).join('/'))
+    const unique = new Set(paths)
+    if (unique.size < 2) continue
+    const suffixes = new Map<string, number>()
+    for (const path of unique) {
+      const parts = path.split('/')
+      for (let i = 0; i < parts.length; i++) {
+        const suffix = parts.slice(i).join('/')
+        suffixes.set(suffix, (suffixes.get(suffix) ?? 0) + 1)
+      }
+    }
+    paths.forEach((path, i) => {
+      const parts = path.split('/')
+      let depth = 1
+      while (depth < parts.length && suffixes.get(parts.slice(-depth).join('/')) !== 1) depth++
+      names.set(rows[i]!.id, parts.slice(-depth).join('/'))
+    })
+  }
+  return names
+}
+
 /**
  * Builds what the panel draws. Environments come in label order (this machine first among the
  * unlabeled). In each one, live rows are listed and quiet rows fold away; quiet rows of hidden
- * projects are dropped. Bots form their own section: pinned ones listed, the rest folded.
+ * projects are dropped. Pinned and active bots are listed outside the quiet bot fold.
  */
 export function buildSnapshot(input: {
   envs: readonly EnvMeta[]
@@ -459,7 +506,8 @@ export function buildSnapshot(input: {
       olderHidden: 0
     })
   }
-  const bots: BotSection = { pinned: [], folded: [] }
+  const bots = { pinned: [] as FocusItem[], active: [] as FocusItem[], folded: [] as FocusItem[] }
+  const paths = locations(sources)
 
   for (const source of sources) {
     const id = source.ws.id
@@ -467,6 +515,8 @@ export function buildSnapshot(input: {
     const pinned = pins.has(id)
     if (!source.bot && !pinned && status === 'idle' && source.hidden) continue
     const item = toItem(source, status, pinned, now, finished[id])
+    const location = paths.get(id)
+    if (location) item.location = location
     if (status === 'seen') {
       item.seenAt = seen[id]
       // Opening can change lastActivityAt and clear the task title. Keep the completion's
@@ -474,12 +524,14 @@ export function buildSnapshot(input: {
       const before = previous.get(id)
       if (before?.status === 'done' || before?.status === 'seen') {
         item.since = before.since
-        item.summary ??= before.summary
+        if (!source.conflictingTitle) item.summary ??= before.summary
         item.agent ??= before.agent
       }
     }
     if (source.bot) {
-      ;(pinned ? bots.pinned : bots.folded).push(item)
+      if (pinned) bots.pinned.push(item)
+      else if (status === 'working' || status === 'input' || status === 'seen' || finished[id] !== undefined) bots.active.push(item)
+      else bots.folded.push(item)
       continue
     }
     const section = sections.get(source.env)
@@ -500,6 +552,7 @@ export function buildSnapshot(input: {
     }
   }
   bots.pinned.sort(byUrgency)
+  bots.active.sort(byUrgency)
   bots.folded.sort(byUrgency)
 
   const order = (env: EnvMeta): number => {
@@ -514,7 +567,7 @@ export function buildSnapshot(input: {
   return {
     environments,
     bots,
-    counts: countStatuses([...environments.flatMap((s) => [...s.pinned, ...s.active]), ...bots.pinned]),
+    counts: countStatuses([...environments.flatMap((s) => [...s.pinned, ...s.active]), ...bots.pinned, ...bots.active]),
     focused: input.focused ?? null,
     generatedAt: now
   }
@@ -523,7 +576,7 @@ export function buildSnapshot(input: {
 /** Match every word, including task titles outside the three lines shown on a row. */
 export function matchesQuery(item: FocusItem, query: string): boolean {
   const normalize = (text: string) => text.normalize('NFC').toLowerCase()
-  const text = normalize([item.title, item.project, item.name, item.summary, item.agent,
+  const text = normalize([item.title, item.project, item.name, item.location, item.botName, item.summary, item.agent,
     ...item.jobs.flatMap((job) => [job.summary, job.agent])].join(' '))
   return normalize(query).trim().split(/\s+/).every((word) => text.includes(word))
 }
@@ -536,12 +589,12 @@ export function countStatuses(items: readonly FocusItem[]): Record<LiveStatus, n
 
 /** Every row the snapshot lists, folded ones included. */
 export function allItems(snapshot: FocusSnapshot): FocusItem[] {
-  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active, ...s.older]), ...snapshot.bots.pinned, ...snapshot.bots.folded]
+  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active, ...s.older]), ...snapshot.bots.pinned, ...(snapshot.bots.active ?? []), ...snapshot.bots.folded]
 }
 
-/** Rows that count toward the status bar and notifications: environment rows and pinned bots. */
+/** Rows that count toward the status bar and notifications. */
 export function watchedItems(snapshot: FocusSnapshot): FocusItem[] {
-  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active]), ...snapshot.bots.pinned]
+  return [...snapshot.environments.flatMap((s) => [...s.pinned, ...s.active]), ...snapshot.bots.pinned, ...(snapshot.bots.active ?? [])]
 }
 
 /** Rows that just became `done` (finished since the last refresh). */

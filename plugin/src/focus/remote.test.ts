@@ -2,7 +2,7 @@ import { assert, describe, test } from 'orca/testing'
 import { psResult } from './fixtures'
 import { desktopClientPath, type RevealTarget } from './desktop'
 import { liveStatus, summaryOf } from './model'
-import { createCliRemote, PANEL_PLUGIN, remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
+import { createCliRemote, localActivityFromPs, PANEL_PLUGIN, remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
 
 describe('reading a paired environment', () => {
   const sources = sourcesFromPs('e-work', psResult)
@@ -52,6 +52,45 @@ describe('reading a paired environment', () => {
   test('an answer without rows gives none', () => {
     assert.deepEqual(sourcesFromPs('e', null), [])
     assert.deepEqual(sourcesFromPs('e', { worktrees: 'nope' }), [])
+  })
+
+  test('an empty agent list needs a live terminal and corroborating sidebar state to show activity', () => {
+    const status = (sidebarStatus: string, liveTerminalCount = 1) => {
+      const [s] = sourcesFromPs('work', { worktrees: [
+        { ...psResult.worktrees[0], status: 'working', sidebarStatus, liveTerminalCount }
+      ] })
+      return liveStatus(s!.ws, s!.agents, s!.agentsKnown, s!.bot)
+    }
+    assert.equal(status('working'), 'working')
+    assert.equal(status('active'), null)
+    assert.equal(status('working', 0), null)
+  })
+
+  test('a conflicting tab title is discarded only on the exact host, worktree and terminal', () => {
+    const server = { ...psResult.worktrees[2]!, identity: { key: 'server' } }
+    const tab = { worktreeId: server.worktreeId, handle: 'term_1', title: 'Upgrade the OCR model | my-project' }
+    const result = { worktrees: [psResult.worktrees[0], server], terminals: [tab] }
+    const work = sourcesFromPs('work', result)[1]!
+    assert.equal(work.agents[0]?.title, null)
+    assert.equal(work.conflictingTitle, true)
+    assert.equal(work.worktreeId, tab.worktreeId)
+    assert.equal(work.agents[0]?.terminalId, 'term_1')
+    assert.equal(localActivityFromPs(result).get('identity:server')?.conflictingTitle, true)
+    for (const change of [{ handle: 'other' }, { worktreeId: 'another' }, { orphaned: true }, { title: 'Note | draft' }]) {
+      const other = sourcesFromPs('elsewhere', { ...result, terminals: [{ ...tab, ...change }] })[1]!
+      assert.equal(other.agents[0]?.title, 'Upgrade the OCR model')
+    }
+  })
+
+  test('a stalled tab list does not keep an otherwise healthy paired host offline', async () => {
+    const remote = createCliRemote('orca', async (_cli, args) => {
+      if (args[0] === 'environment') return { environments: [{ id: 'work', name: 'Work' }] }
+      if (args[0] === 'terminal') return new Promise(() => {})
+      return psResult
+    })
+    const { envs, sources } = await remote.read()
+    assert.equal(envs[0]?.error, null)
+    assert.equal(sources.length, 4)
   })
 })
 
