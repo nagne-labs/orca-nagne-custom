@@ -11,6 +11,8 @@ declare module 'orca' {
     'focus.open': { input: { id: string }; output: { opened: boolean } }
     /** Clear only the completions shown when the user pressed the button. */
     'focus.markSeen': { input: { items: Completion[] }; output: FocusSnapshot }
+    /** Move a retained row into Quiet without closing or switching workspaces. */
+    'focus.dismissSeen': { input: { id: string; seenAt: number }; output: FocusSnapshot }
     /** Search quiet workspaces beyond the normal per-environment preview. */
     'focus.searchQuiet': { input: { query: string }; output: { items: FocusItem[]; hidden: number } }
     /** Pulls a bot out of the fold, or puts it back. */

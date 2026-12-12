@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Focus groups live workspaces by machine, folds quiet ones away, and keeps starred workspaces and bots on top. The status bar shows totals and up to three shortcuts to workspaces that open in this window.",
   "license": "MIT",
   "engines": {
@@ -133,10 +133,10 @@
       {
         "key": "seenLingerMinutes",
         "title": "Keep a finished row after opening it (minutes)",
-        "description": "0 drops a finished row into the fold as soon as you open its workspace.",
+        "description": "Use -1 to keep opened rows until you move them to Quiet or resume work. Use 0 to fold immediately, or set a timer in minutes.",
         "type": "integer",
-        "default": 0,
-        "minimum": 0,
+        "default": -1,
+        "minimum": -1,
         "maximum": 1440
       },
       {

@@ -1,5 +1,5 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
-import { showcase, threeEnvironments } from './fixtures'
+import { afterOpening, showcase, threeEnvironments } from './fixtures'
 import type { Completion, FocusSnapshot } from './model'
 import * as panelModule from './panel'
 
@@ -106,6 +106,35 @@ test('only visible completions are acknowledged, including an explicitly searche
   assert.deepEqual(marked, [[{ id: other.id, token: 2 }]])
   assert.ok(panel.find({ type: 'EmptyState' }))
   assert.equal(panel.find(button), null)
+  assert.deepEqual(panel.errors, [])
+})
+
+test('the opened completion remains clickable and its own close button only folds that visit', async () => {
+  const opened: string[] = []
+  const folded: unknown[] = []
+  const row = afterOpening.environments[0]!.active[1]!
+  const host = mockHost({ requests: {
+    'focus.list': () => showcase,
+    'focus.open': ({ id }) => { opened.push(id); return { opened: true } },
+    'focus.dismissSeen': (request) => {
+      folded.push(request)
+      return { ...afterOpening, environments: afterOpening.environments.map((section) => ({
+        ...section, active: section.active.filter((item) => item.id !== request.id)
+      })) }
+    }
+  } })
+  panel = await mount(panelModule, { host, locale: 'ko' })
+  const button = { role: 'button', text: /Dark mode tokens/ }
+  await panel.press(button)
+  await panel.post('focus.changed', afterOpening)
+  assert.ok(panel.find({ type: 'Text', text: '✓' }))
+  assert.equal(panel.find({ type: 'Text', text: row.title })?.props.tone, undefined)
+  assert.equal(panel.find({ type: 'Button', text: '완료 1개 확인' }), null)
+  await panel.press(button)
+  await panel.press({ type: 'IconButton', label: `${row.title} 비활성으로 접기` })
+  assert.deepEqual(folded, [{ id: row.id, seenAt: row.seenAt }])
+  assert.deepEqual(opened, [row.id, row.id])
+  assert.equal(panel.find({ type: 'Text', text: row.title }), null)
   assert.deepEqual(panel.errors, [])
 })
 

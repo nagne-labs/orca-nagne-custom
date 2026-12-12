@@ -74,6 +74,8 @@ export type FocusItem = {
   status: FocusStatus
   /** Identifies one completion. A later task in the same workspace gets a different value. */
   completion?: number
+  /** Present on a retained row so a stale dismissal cannot affect a newer visit. */
+  seenAt?: number
   agent: string | null
   /** The agent's task or tab title, else null. */
   summary: string | null
@@ -124,6 +126,7 @@ export type FocusSnapshot = {
 
 /** Workspace id -> when we noticed you opened it after it finished (ms). */
 export type SeenMemory = Record<string, number>
+export const KEEP_UNTIL_DISMISSED = -1
 
 /** Workspace id -> when we noticed its agent stop (ms). Kept until you open the workspace. */
 export type FinishedMemory = Record<string, number>
@@ -256,25 +259,25 @@ export function reconcileCompletions(
 }
 
 /**
- * Moves seen-memory forward one refresh. A workspace that was `done` last time and is no longer
- * live (you opened it, so Orca cleared `unread`) is remembered as seen now. Entries past the
- * linger window, or that became live again, are dropped.
+ * Keep opened completions until dismissal or the configured timeout. A temporary disconnect
+ * preserves them, while a removed workspace or a new task ends the previous visit.
  */
 export function advanceSeen(
-  previousDone: ReadonlySet<string>,
+  candidates: ReadonlySet<string>,
   live: ReadonlyMap<string, LiveStatus | null>,
   memory: SeenMemory,
   now: number,
-  lingerMinutes: number
+  lingerMinutes: number,
+  unreadable: (id: string) => boolean = () => false
 ): SeenMemory {
-  const lingerMs = Math.max(0, lingerMinutes) * 60_000
+  const lingerMs = lingerMinutes === KEEP_UNTIL_DISMISSED ? Infinity : Math.max(0, lingerMinutes) * 60_000
   const next: SeenMemory = {}
   if (lingerMs === 0) return next
   for (const [id, at] of Object.entries(memory)) {
-    if (live.get(id)) continue
+    if (live.get(id) !== null && !unreadable(id)) continue
     if (now - at < lingerMs) next[id] = at
   }
-  for (const id of previousDone) {
+  for (const id of candidates) {
     if (live.has(id) && live.get(id) === null && next[id] === undefined) next[id] = now
   }
   return next
@@ -411,7 +414,8 @@ function toItem(source: Source, status: FocusStatus, pinned: boolean, now: numbe
   }
 }
 
-const STATUS_ORDER: Record<FocusStatus, number> = { input: 0, done: 1, working: 2, seen: 3, idle: 4 }
+// Reading a completion should keep it in the same group, even with many running jobs.
+const STATUS_ORDER: Record<FocusStatus, number> = { input: 0, done: 1, seen: 1, working: 2, idle: 3 }
 
 function byUrgency(a: FocusItem, b: FocusItem): number {
   return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.since - a.since || a.title.localeCompare(b.title)
@@ -428,6 +432,7 @@ export function buildSnapshot(input: {
   live: ReadonlyMap<string, LiveStatus | null>
   seen: SeenMemory
   finished?: FinishedMemory
+  previous?: FocusSnapshot | null
   pins: readonly string[]
   focused?: string | null
   options: ViewOptions
@@ -438,6 +443,7 @@ export function buildSnapshot(input: {
   const { envs, sources, live, seen, options, now } = input
   const finished = input.finished ?? {}
   const pins = new Set(input.pins)
+  const previous = new Map(input.previous ? allItems(input.previous).map((item) => [item.id, item]) : [])
 
   const sections = new Map<string, EnvSection>()
   for (const env of envs) {
@@ -456,25 +462,31 @@ export function buildSnapshot(input: {
   const bots: BotSection = { pinned: [], folded: [] }
 
   for (const source of sources) {
-    const status: FocusStatus = live.get(source.ws.id) ?? (seen[source.ws.id] !== undefined ? 'seen' : 'idle')
+    const id = source.ws.id
+    const status: FocusStatus = live.get(id) ?? (seen[id] !== undefined ? 'seen' : 'idle')
+    const pinned = pins.has(id)
+    if (!source.bot && !pinned && status === 'idle' && source.hidden) continue
+    const item = toItem(source, status, pinned, now, finished[id])
+    if (status === 'seen') {
+      item.seenAt = seen[id]
+      // Opening can change lastActivityAt and clear the task title. Keep the completion's
+      // position and search text until this workspace has new work.
+      const before = previous.get(id)
+      if (before?.status === 'done' || before?.status === 'seen') {
+        item.since = before.since
+        item.summary ??= before.summary
+        item.agent ??= before.agent
+      }
+    }
     if (source.bot) {
-      const pinned = pins.has(source.ws.id)
-      ;(pinned ? bots.pinned : bots.folded).push(toItem(source, status, pinned, now, finished[source.ws.id]))
+      ;(pinned ? bots.pinned : bots.folded).push(item)
       continue
     }
     const section = sections.get(source.env)
     if (!section) continue
-    if (pins.has(source.ws.id)) {
-      section.pinned.push(toItem(source, status, true, now, finished[source.ws.id]))
-      continue
-    }
-    if (status !== 'idle') {
-      section.active.push(toItem(source, status, false, now, finished[source.ws.id]))
-      continue
-    }
-    if (source.hidden) continue
-    const item = toItem(source, status, false, now)
-    section.older.push(item)
+    if (pinned) section.pinned.push(item)
+    else if (status !== 'idle') section.active.push(item)
+    else section.older.push(item)
   }
 
   for (const section of sections.values()) {

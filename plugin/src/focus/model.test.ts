@@ -6,6 +6,7 @@ import {
   buildSnapshot,
   envName,
   IDLE_ROW_CAP,
+  KEEP_UNTIL_DISMISSED,
   isBotWorkspace,
   liveStatus,
   LOCAL_ENV,
@@ -70,6 +71,14 @@ describe('which workspaces show', () => {
 })
 
 describe('seen linger', () => {
+  test('manual retention has no expiry and only keeps missing rows during an outage', () => {
+    const later = 30 * 86_400_000
+    const live = new Map([['here', null]])
+    const memory = { here: 100, offline: 200, removed: 300 }
+    assert.deepEqual(advanceSeen(new Set(), live, memory, later, KEEP_UNTIL_DISMISSED, (id) => id === 'offline'),
+      { here: 100, offline: 200 })
+  })
+
   test('with linger 0 a done row drops as soon as it is opened', () => {
     const live = new Map([['a', null]])
     assert.deepEqual(advanceSeen(new Set(['a']), live, {}, 10_000, 0), {})

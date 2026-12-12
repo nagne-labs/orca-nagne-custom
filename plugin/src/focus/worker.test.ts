@@ -93,8 +93,8 @@ function fakeRemote(read: (cli?: string) => Promise<RemoteRead>) {
 }
 const workEnv = { id: 'e-work', name: 'orca-Work', error: null }
 
-test('a finished workspace stays listed until it is opened, then folds', async () => {
-  const host = await start()
+test('an explicit zero still folds a finished workspace when opened', async () => {
+  const host = await start({ settings: { seenLingerMinutes: 0 } })
   await focus('elsewhere')
   let snap = await fresh()
   assert.equal(snap.environments[0]?.active[0]?.status, 'working')
@@ -152,14 +152,65 @@ test('an agent that stops shows as done without any unread flag, until you go to
 
   await focus('ws-1')
   snap = await fresh()
-  assert.deepEqual(statusOfRow(snap), ['idle'])
+  assert.deepEqual(statusOfRow(snap), ['seen'])
   assert.equal(snap.counts.done, 0)
 })
 
-test('pressing a done row opens it and clears the mark', async () => {
+test('opening a completion leaves it available for another visit across refreshes and restarts', async () => {
   const host = await start()
-  assert.deepEqual(statusOfRow(await workThenStop(host)), ['done'])
+  const done = (await workThenStop(host)).environments[0]!.active[0]!
+  assert.equal(done.status, 'done')
   await worker!.request('focus.open', { id: 'ws-1' })
+  const opened = await fresh()
+  const retained = opened.environments[0]!.active[0]!
+  assert.equal(retained.status, 'seen')
+  assert.equal(retained.since, done.since)
+  assert.equal(opened.counts.done, 0)
+  assert.equal(lastButton('focus-1')?.visible, false)
+  await focus('elsewhere')
+  assert.deepEqual(statusOfRow(await fresh()), ['seen'])
+  const storage = host.data().storage
+  await worker!.deactivate()
+  const again = await start({ storage, workspaces: list(row('inactive', false)) })
+  again.respond('agents.list', { agents: [] })
+  assert.equal((await fresh()).environments[0]!.active[0]!.seenAt, retained.seenAt)
+  await worker!.request('focus.open', { id: 'ws-1' })
+  assert.deepEqual(statusOfRow(await fresh()), ['seen'])
+  const folded = await worker!.request('focus.dismissSeen', { id: 'ws-1', seenAt: retained.seenAt! })
+  assert.deepEqual(folded.environments[0]!.active, [])
+  assert.deepEqual(statusOfRow(await fresh()), ['idle'])
+  assert.deepEqual(again.callsOf('workspace.open'), [{ workspaceId: 'ws-1' }])
+})
+
+test('a shortcut keeps the opened row at its previous position even when unread clears on open', async () => {
+  const other = row('working', false, { id: 'busy' })
+  const host = await start({ workspaces: list(row('done', true), other) })
+  host.respond('agents.list', ({ workspaceId }: { workspaceId: string }) =>
+    workspaceId === 'busy' ? agents : { agents: [{ ...agents.agents[0], state: 'done' }] })
+  const before = (await fresh()).environments[0]!.active
+  assert.equal(before[0]!.id, 'ws-1')
+  await worker!.command('focus.go1')
+  host.respond('workspace.list', list(row('inactive', false), other))
+  const after = (await fresh()).environments[0]!.active
+  assert.deepEqual(after.map((i) => [i.id, i.status]), [['ws-1', 'seen'], ['busy', 'working']])
+  assert.equal(after[0]!.summary, before[0]!.summary)
+  assert.equal(lastButton('focus-1')?.text, '● Fix login')
+})
+
+test('retained work resumes in place and a stale dismissal cannot hide a new completion', async () => {
+  const host = await start({ settings: { seenLingerMinutes: -1 } })
+  await workThenStop(host)
+  await worker!.request('focus.open', { id: 'ws-1' })
+  const seenAt = (await fresh()).environments[0]!.active[0]!.seenAt!
+  host.respond('workspace.list', list(row('working', false)))
+  host.respond('agents.list', agents)
+  assert.deepEqual(statusOfRow(await fresh()), ['working'])
+  assert.equal((await workThenStop(host)).counts.done, 1)
+  assert.deepEqual(statusOfRow(await worker!.request('focus.dismissSeen', { id: 'ws-1', seenAt })), ['done'])
+  await worker!.request('focus.open', { id: 'ws-1' })
+  const current = (await fresh()).environments[0]!.active[0]!.seenAt!
+  assert.deepEqual(statusOfRow(await worker!.request('focus.dismissSeen', { id: 'ws-1', seenAt: current - 1 })), ['seen'])
+  host.respond('workspace.list', list(row('inactive', false, { status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: LAST } })))
   assert.deepEqual(statusOfRow(await fresh()), ['idle'])
 })
 
@@ -481,7 +532,13 @@ test('work that stops in a paired environment shows as done, and stays so while 
   assert.equal((await fresh()).counts.done, 1)
   remote.open = open
   assert.deepEqual(await worker!.request('focus.open', { id }), { opened: true })
-  assert.deepEqual((await fresh()).environments[1]!.active, [])
+  const kept = (await fresh()).environments[1]!.active[0]!
+  assert.equal(kept.status, 'seen')
+  step = 'down'
+  await fresh()
+  step = 'stopped'
+  assert.equal((await fresh()).environments[1]!.active[0]!.seenAt, kept.seenAt)
+  assert.deepEqual((await worker!.request('focus.dismissSeen', { id, seenAt: kept.seenAt! })).environments[1]!.active, [])
 })
 
 test('an environment that stops answering keeps its section and says why', async () => {
