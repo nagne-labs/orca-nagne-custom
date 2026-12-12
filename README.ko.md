@@ -1,12 +1,12 @@
 # orca-nagne-custom
 
-[Orca](https://orca.dev) 개인 설정 모음입니다. [English](README.md) · [전체 코드맵](docs/CODEMAP.md)
+[Orca](https://orca.dev) 개인 설정 모음입니다. [English](README.md) · [전체 코드맵](docs/CODEMAP.ko.md)
 
 - **사이드바 프리셋**은 집·회사 프로젝트 그룹, macOS 탭 단축키, 작업공간 기본값을 관리합니다.
-- **[Focus 패널](plugin/README.md)**은 이 컴퓨터와 페어링한 기기의 진행 중인 작업, 확인할 결과, 최근 작업공간을 보여줍니다.
+- **[Focus 패널](plugin/README.ko.md)**은 이 컴퓨터와 페어링한 기기의 진행 중인 작업, 확인할 결과, 최근 작업공간을 보여줍니다.
 - **[전역 설정 동기화](sync/README.md)**는 세 기기의 Claude Code와 Codex 설정을 비교하고 병합합니다.
 
-![Focus 패널](plugin/docs/focus-panel.png)
+![Focus 패널](plugin/docs/focus-panel.ko.png)
 
 ## 사이드바 프리셋
 
@@ -74,7 +74,7 @@ orca plugin open local.nagne-custom --panel focus
 
 **Quiet에는 마지막 활동 후 72시간 이상 지난 비활성 작업공간만 들어갑니다.** 최근 작업은 진행 중인 작업 아래에 남습니다. 고정한 행, 확인할 결과, 회색 점으로 남긴 행은 계속 표시됩니다.
 
-[플러그인 안내](plugin/README.md)에서 검색, 봇, 상태 표시줄, 원격 갱신과 설정을 확인할 수 있습니다.
+[플러그인 안내](plugin/README.ko.md)에서 검색, 봇, 상태 표시줄, 원격 갱신과 설정을 확인할 수 있습니다.
 
 ## 전역 설정 동기화
 

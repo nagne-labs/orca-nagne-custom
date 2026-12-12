@@ -1,21 +1,51 @@
-# orca-nagne-custom
+# Focus for Orca
 
-Personal customizations for [Orca](https://orca.dev). [한국어](README.ko.md) · [Code map (한국어)](docs/CODEMAP.md)
+See which AI agents need an answer, which are still working, and which have finished across your paired computers. Select a workspace to open its terminal in the Orca window you're using. The other computer keeps its current view.
 
-- **Sidebar presets** manage home and work project groups, macOS tab shortcuts and worktree defaults.
-- **[Focus](plugin/README.md)** lists live work, finished tasks and recent workspaces across paired computers.
-- **[Global config sync](sync/README.md)** compares and merges Claude Code and Codex settings across machines.
+[Download the latest plugin](https://github.com/nagne-labs/orca-nagne-custom/releases/latest) · [Installation](#install-focus) · [Plugin guide](plugin/README.md) · [Changelog](plugin/CHANGELOG.md) · [Korean guide](README.ko.md)
 
-![Focus panel](plugin/docs/focus-panel.png)
+![Orca with the project list on the left, a TypeScript file in the editor, and Focus on the right showing Home, Work and Laptop](docs/screenshots/focus-window.png)
+
+In this example, **Focus 5** means one workspace needs input, one has a result to review, and three are running. The video bot and its linked project refer to the same task, so they count once.
+
+## Install Focus
+
+Use [Orca](https://orca.dev) 1.4.259 or later and enable **Settings → Plugins**. Download the attached `orca-nagne-custom-<version>.zip` from [Releases](https://github.com/nagne-labs/orca-nagne-custom/releases/latest), extract it to a permanent location, and select the **`plugin`** folder in Orca. The sidebar presets and config sync are optional.
+
+For a Git checkout, run these commands from a terminal with the Orca CLI on your path.
+
+```sh
+git clone https://github.com/nagne-labs/orca-nagne-custom.git
+cd orca-nagne-custom
+orca plugin install ./plugin
+```
+
+Review the source and permissions, then run the approval command Orca prints. Open **Focus** in the right sidebar or run `orca plugin open local.nagne-custom --panel focus`. For an existing folder install, update the files in that folder and run `orca plugin update local.nagne-custom`.
+
+## Find the next task
+
+| What you see | What to do |
+| --- | --- |
+| Orange dot | Open the workspace to answer the agent. |
+| Spinner | Check the running task, including work linked to a bot. |
+| Green check | Open the result. A gray dot keeps the row available for a follow-up. |
+| Matching project names | Compare the short paths, such as `studio/api` and `shop/api`. |
+| Quiet | Expand idle workspaces after 72 hours. Star a workspace to keep it visible. |
+
+Search across computers by project, task, agent or path. Select a Git workspace with no running terminal to open a new shell in that checkout. The previous command stays stopped.
+
+Hover over a row or focus it with the keyboard to reveal **×**. You can stop terminals or remove a secondary Git checkout. Both actions require two confirmations. Focus protects the primary checkout and `main`, keeps the branch, and never forces removal of changed files.
+
+See the [plugin guide](plugin/README.md) for pairing, status bar shortcuts, refresh timing and access requirements. The [code map](docs/CODEMAP.md) traces each feature to its implementation and tests.
 
 ## Sidebar presets
 
-| Environment | Heading | Group color |
+| Environment | Preset key | Group color |
 | --- | --- | --- |
-| Home | 🟩 🏠 집 | Green |
-| Work | 🟦 🏢 회사 | Blue |
+| 🏠 Home | `home` | Green |
+| 🏢 Work | `work` | Blue |
 
-Use each preset on the Orca runtime that owns the projects. A desktop paired with both runtimes can show both groups. The project lists stay independent.
+The bundled [sidebar presets](sidebar.json) use Korean display names. Edit the `name` fields to use your own labels. Use each preset on the Orca runtime that owns the projects. A desktop paired with both runtimes can show both groups. The project lists stay independent.
 
 ### Sidebar setup
 
@@ -37,7 +67,7 @@ Merge the four macOS bindings from [the snippet](keybindings.macos.snippet.json)
 - **Cmd+Shift+[ / ]** cycles tabs of the same type.
 - **Cmd+Option+[ / ]** cycles all tab types.
 
-The two files above are static presets. Project names and paths, runtime IDs, accounts, and credentials stay on the machine where the script runs.
+The presets contain no project paths, runtime IDs, account identifiers or credentials.
 
 ### Worktree setup and Agent Dashboard
 
@@ -47,37 +77,13 @@ In each desktop client, enable **Settings → Experimental → Agent Dashboard**
 
 When one project runs on both hosts, register a checkout of the same Git remote on each. Orca can show one canonical project with multiple host setups. Choose the host when creating a workspace. Use distinct branches when editing in parallel. To continue an existing session from the other desktop, open its original host and workspace. [Remote servers](https://orca.dev/docs/remote-servers)
 
-## Focus panel plugin
-
-Needs Orca 1.4.259 or newer with plugins turned on (Settings → Plugins). The plugin lives in `plugin/`, not at the repository root, so install that folder.
-
-To get a fresh copy, run the following commands. If you already have a clone, start the installation from its root.
-
-```sh
-git clone https://github.com/nagne-labs/orca-nagne-custom.git
-cd orca-nagne-custom
-```
-
-Review the access Orca prints and use the fingerprint from its approval command.
-
-```sh
-orca plugin install "$PWD/plugin"                                  # prints what it may access and a fingerprint
-orca plugin install "$PWD/plugin" --approve <fingerprint printed above>
-orca plugin open local.nagne-custom --panel focus
-```
-
-For a folder install, update your checkout and run `orca plugin update local.nagne-custom`.
-
-**Select a row in Focus** to open a local or paired workspace in this Orca window. Opening a green ✓ turns it into a gray follow-up dot. Bot rows show activity in their linked projects.
-
-**Hover or move keyboard focus to a workspace to reveal × beside the star.** Stop its terminals or remove a secondary Git checkout. Both actions require two confirmations and return to the list automatically. The primary checkout and `main` are protected from removal. Git branches are preserved.
-
-**Quiet only includes workspaces idle for at least 72 hours.** Recent workspaces stay below live work. Stars, unacknowledged completions and retained follow-ups remain visible.
-
-See the [plugin guide](plugin/README.md) for search, bots, status bar shortcuts, remote updates and settings.
-
 ## Global config sync
 
-[`sync/`](sync/README.md) holds the baseline for the global Claude Code and Codex config shared by all three machines, with `sync/check.py` to check and merge it.
+[Config sync](sync/README.md) compares global Claude Code and Codex settings with the baseline in this repository. Run `python3 sync/check.py` to preview differences. Review the file list and backup behavior before applying changes.
 
-Unity skills are archived out of the global list in `~/.claude/skills-archive/unity/`; for a Unity project, copy them in with `mkdir -p .claude/skills && cp -R ~/.claude/skills-archive/unity/* .claude/skills/` from the project root.
+The baseline archives Unity skills in `~/.claude/skills-archive/unity/`. To enable them for one Unity project, run the following from that project’s root.
+
+```sh
+mkdir -p .claude/skills
+cp -R ~/.claude/skills-archive/unity/* .claude/skills/
+```
