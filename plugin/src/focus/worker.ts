@@ -10,6 +10,7 @@ import {
   buildSnapshot,
   IDLE_ROW_CAP,
   isBotWorkspace,
+  KEEP_UNTIL_DISMISSED,
   liveStatus,
   LOCAL_ENV,
   localName,
@@ -84,7 +85,7 @@ function count(value: unknown, fallback: number): number {
 async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
   const all = await orca.settings.get()
   return {
-    seenLingerMinutes: count(all.seenLingerMinutes, 0),
+    seenLingerMinutes: count(all.seenLingerMinutes, KEEP_UNTIL_DISMISSED),
     statusBarShortcuts: Math.min(JUMP_BUTTONS, Math.floor(count(all.statusBarShortcuts, JUMP_BUTTONS))),
     environments: typeof all.environments === 'string' ? all.environments : '',
     pairedEnvironments: all.pairedEnvironments !== false,
@@ -178,6 +179,9 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
   let previousBusy = new Set<string>()
   let completions: CompletionState = { sequence: 0, rows: {} }
   const pendingSeen = new Map<string, number>()
+  // Opening a completed task expresses intent to return to it. Bulk cleanup never does.
+  const pendingOpened = new Map<string, number>()
+  const pendingDismissals = new Map<string, number>()
   let seen: SeenMemory = {}
   let finished: FinishedMemory = {}
   let pins: string[] = []
@@ -297,15 +301,29 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     // A workspace whose terminals are all closed (the agent was left with `exit` and the terminal
     // closed) has nothing left to look at: its finished mark goes.
     for (const source of sources) if (source.ws.status?.terminalCount === 0) finished = acknowledge(finished, source.ws.id)
+    const opened = new Set<string>()
+    for (const [id, token] of pendingOpened) {
+      const row = completions.rows[id]
+      // Orca can clear unread before workspace.open returns. A newer completion still wins.
+      if (row && (row.token !== token || row.acknowledged)) continue
+      pendingSeen.set(id, token)
+      opened.add(id)
+    }
+    pendingOpened.clear()
     const result = reconcileCompletions(sources, raw, finished, completions, pendingSeen, unreadable)
     const { live } = result
     finished = result.remaining
     completions = result.completions
     pendingSeen.clear()
-    seen = advanceSeen(previousDone, live, seen, now, settings.seenLingerMinutes)
+    const manual = settings.seenLingerMinutes === KEEP_UNTIL_DISMISSED
+    seen = advanceSeen(manual ? opened : previousDone, live, seen, now, settings.seenLingerMinutes, unreadable)
+    for (const { ws } of sources) if (ws.status?.terminalCount === 0) delete seen[ws.id]
+    for (const [id, at] of pendingDismissals) if (seen[id] === at) delete seen[id]
+    pendingDismissals.clear()
 
     const overflow: FocusItem[] = []
     const next = buildSnapshot({
+      previous: snapshot,
       quietOverflow: overflow,
       envs,
       sources,
@@ -435,7 +453,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
       if (!current() || !opened) return false
     }
     if (item.env !== LOCAL_ENV && current()) focused = item.id
-    if (item.completion !== undefined) pendingSeen.set(item.id, item.completion)
+    if (item.completion !== undefined && current()) pendingOpened.set(item.id, item.completion)
     soon()
     return true
   }
@@ -500,7 +518,11 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     if (previous === undefined || previous === next) return
     for (const id of [previous, next]) {
       const row = id && completions.rows[id]
-      if (id && row && !row.acknowledged) pendingSeen.set(id, row.token)
+      if (id && row && !row.acknowledged) {
+        // Leaving an already visible task clears its mark without adding a follow-up row.
+        const requests = id === next ? pendingOpened : pendingSeen
+        requests.set(id, row.token)
+      }
     }
   }
 
@@ -529,6 +551,11 @@ export function activateFocus(orca: OrcaWorkerApi, deps: { remote?: RemoteSource
     await load()
     pins = pinned ? [...new Set([...pins, id])] : pins.filter((p) => p !== id)
     await orca.storage.set(PINS_KEY, pins)
+    return refresh()
+  })
+  orca.panels.handle('focus.dismissSeen', async ({ id, seenAt }) => {
+    await load()
+    if (seen[id] === seenAt && !pins.includes(id)) pendingDismissals.set(id, seenAt)
     return refresh()
   })
 

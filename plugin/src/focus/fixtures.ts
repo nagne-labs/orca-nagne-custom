@@ -261,3 +261,18 @@ export const showcase: FocusSnapshot = {
   focused: null,
   generatedAt: NOW
 }
+
+/** The same task list after opening its green completion. */
+export const afterOpening: FocusSnapshot = {
+  ...showcase,
+  focused: 's2',
+  counts: { ...showcase.counts, done: 0, seen: 1 },
+  environments: showcase.environments.map((section) => ({
+    ...section,
+    active: section.active.map((task) => {
+      if (task.id !== 's2') return task
+      const { completion: _token, ...opened } = task
+      return { ...opened, status: 'seen' as const, seenAt: NOW }
+    })
+  }))
+}
