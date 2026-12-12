@@ -92,7 +92,7 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
   const all = await orca.settings.get()
   return {
     seenLingerMinutes: count(all.seenLingerMinutes, KEEP_UNTIL_DISMISSED),
-    statusBarShortcuts: Math.min(JUMP_BUTTONS, Math.floor(count(all.statusBarShortcuts, JUMP_BUTTONS))),
+    statusBarShortcuts: Math.min(JUMP_BUTTONS, Math.floor(count(all.statusBarShortcuts, 0))),
     environments: typeof all.environments === 'string' ? all.environments : '',
     pairedEnvironments: all.pairedEnvironments !== false,
     notifyOnDone: all.notifyOnDone === true,
@@ -122,18 +122,7 @@ async function hiddenProjects(orca: OrcaWorkerApi): Promise<Set<string>> {
   }
 }
 
-const TOOLTIP_ROWS = 12
-
-/** `방금`, `5분`, `3시간`, `2일`: how long ago, for a tooltip line. */
-export function ago(since: number, now: number): string {
-  const minutes = Math.max(0, Math.floor((now - since) / 60_000))
-  if (minutes < 1) return '방금'
-  if (minutes < 60) return `${minutes}분`
-  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}시간`
-  return `${Math.floor(minutes / 60 / 24)}일`
-}
-
-/** The rows that need a look, in the tooltip's order: waiting, finished and not opened, then working. */
+/** Shortcut order: waiting, finished and not opened, then working. */
 export function attentionRows(snapshot: FocusSnapshot): FocusItem[] {
   const order = ['input', 'done', 'working']
   return watchedItems(snapshot)
@@ -151,28 +140,19 @@ export function jumpText(item: FocusItem): string {
   return `${mark} ${title.length > 14 ? `${title.slice(0, 13).join('')}…` : title.join('')}`
 }
 
-export function tooltipText(snapshot: FocusSnapshot, now: number): string {
-  const names = new Map(snapshot.environments.map((s) => [s.id, s.name]))
-  const rows = attentionRows(snapshot)
-  const lines = rows.slice(0, TOOLTIP_ROWS).map((i) => {
-    const where = i.bot ? '봇' : (names.get(i.env) ?? i.env)
-    return `• ${where} · ${i.title}${i.location ? ` (${i.location})` : ''}${i.jobs.length > 1 ? ` (${i.jobs.length}개)` : ''}${i.since > 0 ? ` · ${ago(i.since, now)}` : ''}`
-  })
-  if (rows.length > TOOLTIP_ROWS) lines.push(`• 외 ${rows.length - TOOLTIP_ROWS}개`)
-  return lines.length ? lines.join('\n') : '확인할 것 없음'
-}
-
-export function statusBarText(counts: Record<LiveStatus, number>, tooltip: string): {
+/** Orca flattens tooltip lines and limits the result to 256 characters. Keep names in the panel. */
+export function statusBarText(counts: Record<LiveStatus, number>): {
   text: string
   tone: 'neutral' | 'accent' | 'success' | 'warning'
   tooltip: string
 } {
   const parts: string[] = []
-  if (counts.working) parts.push(`작업 ${counts.working}`)
-  if (counts.input) parts.push(`기다림 ${counts.input}`)
+  if (counts.input) parts.push(`입력 필요 ${counts.input}`)
   if (counts.done) parts.push(`완료 ${counts.done}`)
-  const tone = counts.input ? 'warning' : counts.done ? 'success' : counts.working ? 'accent' : 'neutral'
-  return { text: parts.length ? `Focus ● ${parts.join(' · ')}` : 'Focus', tone, tooltip }
+  if (counts.working) parts.push(`작업 중 ${counts.working}`)
+  const total = counts.input + counts.done + counts.working
+  const tone = counts.input ? 'warning' : counts.done ? 'success' : 'neutral'
+  return { text: total ? `Focus ${total}` : 'Focus', tone, tooltip: parts.join(' · ') || '확인할 것 없음' }
 }
 
 const NO_REMOTE: RemoteRead = { envs: [], sources: [] }
@@ -479,7 +459,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     // The panel snapshot survives a restart. Host buttons, command targets, ages and the
     // user's shortcut limit can all change independently of that snapshot.
     await updateJumpButtons(next, shortcutLimit)
-    const bar = statusBarText(next.counts, tooltipText(next, next.generatedAt))
+    const bar = statusBarText(next.counts)
     const shown = JSON.stringify(bar)
     if (shown === lastBar) return
     lastBar = shown
@@ -505,18 +485,19 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
   }
 
   async function updateJumpButtons(next: FocusSnapshot, limit: number): Promise<void> {
-    const rows = attentionRows(next).filter((item) => destination(item) !== null).slice(0, limit)
+    // The display limit does not disable command-palette entries or keybindings.
+    const rows = attentionRows(next).filter((item) => destination(item) !== null).slice(0, JUMP_BUTTONS)
     const names = new Map(next.environments.map((s) => [s.id, s.name]))
     await Promise.all(
       Array.from({ length: JUMP_BUTTONS }, async (_, n) => {
         const t = rows[n]
         const id = `${STATUS_BAR_ID}-${n + 1}`
-        const button = t
+        const button = t && n < limit
           ? {
               id,
               text: jumpText(t),
               tone: t.status === 'input' ? 'warning' : t.status === 'done' ? 'success' : 'accent',
-              tooltip: [names.get(t.env) ?? t.env, t.title, t.location].filter(Boolean).join(' · '),
+              tooltip: [names.get(t.env) ?? t.env, t.title, t.location].filter(Boolean).join(' · ').slice(0, 256),
               visible: true
             } as const
           : { id, visible: false }

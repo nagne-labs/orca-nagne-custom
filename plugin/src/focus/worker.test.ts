@@ -2,7 +2,7 @@ import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 
 import type { OrcaWorkerApi } from 'orca/worker'
 import { psResult } from './fixtures'
 import { createCliRemote, remoteId, sourcesFromPs, type CliRun, type RemoteRead, type RemoteSource } from './remote'
-import { activateFocus, ago } from './worker'
+import { activateFocus, statusBarText } from './worker'
 import type { FocusItem } from './model'
 
 /** Only idle rows old enough to fold. */
@@ -191,7 +191,7 @@ test('opening a completion leaves it available for another visit across refreshe
 
 test('a shortcut keeps the opened row at its previous position even when unread clears on open', async () => {
   const other = row('working', false, { id: 'busy' })
-  const host = await start({ workspaces: list(row('done', true), other) })
+  const host = await start({ workspaces: list(row('done', true), other), settings: { statusBarShortcuts: 1 } })
   host.respond('agents.list', ({ workspaceId }: { workspaceId: string }) =>
     workspaceId === 'busy' ? agents : { agents: [{ ...agents.agents[0], state: 'done' }] })
   const before = (await fresh()).environments[0]!.active
@@ -874,12 +874,13 @@ test('without an Orca CLI path setting the paired read gets an empty one', async
   assert.equal(seen.at(-1), '')
 })
 
-test('the status bar shows the totals as words and is redrawn only when they change', async () => {
+test('the status bar shows one total and only redraws on a visible change', async () => {
   const host = await start()
   await focus('elsewhere')
   await fresh()
   const bars = () => host.callsOf('statusBar.update') as unknown as { text: string; tone: string }[]
-  assert.equal(bars().at(-1)?.text, 'Focus ● 작업 1')
+  assert.equal(bars().at(-1)?.text, 'Focus 1')
+  assert.equal(bars().at(-1)?.tone, 'neutral')
   const drawn = bars().length
   await fresh()
   await fresh()
@@ -887,10 +888,11 @@ test('the status bar shows the totals as words and is redrawn only when they cha
   host.respond('agents.list', { agents: [] })
   host.respond('workspace.list', list(row('done', true)))
   await fresh()
-  assert.equal(bars().at(-1)?.text, 'Focus ● 완료 1')
+  assert.equal(bars().at(-1)?.text, 'Focus 1')
+  assert.equal(bars().at(-1)?.tone, 'success')
   host.respond('workspace.list', list(row('inactive', false)))
   await fresh()
-  assert.equal(bars().at(-1)?.text, 'Focus ● 완료 1')
+  assert.equal(bars().at(-1)?.text, 'Focus 1')
 })
 
 test('the status bar button runs focus.show, which shows the panel through the CLI with the CLI path setting', async () => {
@@ -900,40 +902,26 @@ test('the status bar button runs focus.show, which shows the panel through the C
   assert.deepEqual(shown, ['C:\\Orca\\resources\\bin\\orca.exe'])
 })
 
-test('the status bar tooltip lists waiting, then finished, then working rows with their age, and says so when empty', async () => {
-  const host = await start()
-  await focus('elsewhere')
-  await fresh()
-  const tooltip = () => (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip
-  assert.match(tooltip(), /^• This .+ · api · Fix login · (방금|\d+(분|시간|일))$/)
-
-  host.respond('agents.list', { agents: [] })
-  host.respond('workspace.list', list(row('done', true)))
-  await fresh()
-  assert.match(tooltip(), /^• This .+ · api · Fix login(?: · (방금|\d+(분|시간|일)))?$/)
-
-  host.respond('workspace.list', list(row('inactive', false)))
-  await focus('ws-1')
-  await fresh()
-  assert.equal(tooltip(), '확인할 것 없음')
+test('the compact bar shows priority in color and keeps the breakdown on hover', () => {
+  assert.deepEqual(statusBarText({ working: 3, done: 1, input: 2, seen: 9 }),
+    { text: 'Focus 6', tone: 'warning', tooltip: '입력 필요 2 · 완료 1 · 작업 중 3' })
+  assert.deepEqual(statusBarText({ working: 3, done: 1, input: 0, seen: 0 }),
+    { text: 'Focus 4', tone: 'success', tooltip: '완료 1 · 작업 중 3' })
+  assert.deepEqual(statusBarText({ working: 0, done: 0, input: 0, seen: 9 }),
+    { text: 'Focus', tone: 'neutral', tooltip: '확인할 것 없음' })
 })
 
-test('the tooltip has at most 12 lines and counts the rest', async () => {
-  const many = Array.from({ length: 15 }, (_, n) => row('working', false, { id: `w${n}`, name: `job ${n}` }))
+test('the default shows one button even with long titles, and keeps jump commands usable', async () => {
+  const many = Array.from({ length: 15 }, (_, n) => row('working', false, { id: `w${n}`, name: '긴 이름'.repeat(50) }))
   const host = await start({ workspaces: list(...many) })
-  await focus('elsewhere')
   await fresh()
-  const lines = (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip.split('\n')
-  assert.equal(lines.length, 13)
-  assert.equal(lines.at(-1), '• 외 3개')
-})
-
-test('how long ago, in the tooltip', () => {
-  const now = 10 * 24 * 3600_000
-  assert.equal(ago(now - 20_000, now), '방금')
-  assert.equal(ago(now - 5 * 60_000, now), '5분')
-  assert.equal(ago(now - 3 * 3600_000, now), '3시간')
-  assert.equal(ago(now - 2 * 24 * 3600_000, now), '2일')
+  assert.equal(lastButton('focus')?.text, 'Focus 15')
+  assert.equal(lastButton('focus')?.tooltip, '작업 중 15')
+  for (const n of [1, 2, 3]) {
+    assert.equal(lastButton(`focus-${n}`)?.visible, false)
+    await worker!.command(`focus.go${n}`)
+  }
+  assert.equal(host.callsOf('workspace.open').length, 3)
 })
 
 test('a workspace whose terminal was closed is not left working', async () => {
@@ -985,11 +973,11 @@ test('two agents working in one workspace are two jobs, each listed', async () =
   assert.equal(snap.counts.working, 1)
   assert.deepEqual(item.jobs.map((j) => j.summary), ['Fix the login bug', 'Write the tests'])
   const tooltip = (host.callsOf('statusBar.update').at(-1) as unknown as { tooltip: string }).tooltip
-  assert.match(tooltip, /Fix login \(2개\)/)
+  assert.equal(tooltip, '작업 중 1')
 })
 
 test('status bar buttons go straight to the most urgent workspaces, and hide when there are none', async () => {
-  const host = await start()
+  const host = await start({ settings: { statusBarShortcuts: 3 } })
   await focus('elsewhere')
   await fresh()
   assert.equal(lastButton('focus-1')?.text, '● Fix login')
@@ -1016,8 +1004,8 @@ test('an urgent paired worktree gets the first shortcut and opens on this deskto
   const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources }))
   const host = await start({ remote, settings: { statusBarShortcuts: 1, environments: 'local = Home' } })
   await fresh()
-  assert.equal(lastButton('focus')?.text, 'Focus ● 작업 1 · 기다림 1')
-  assert.match(lastButton('focus')!.tooltip!, /^• orca-Work · server-task/)
+  assert.equal(lastButton('focus')?.text, 'Focus 2')
+  assert.equal(lastButton('focus')?.tooltip, '입력 필요 1 · 작업 중 1')
   assert.match(lastButton('focus-1')!.tooltip!, /^orca-Work · server-task/)
   assert.equal(lastButton('focus-2')?.visible, false)
   await worker!.command('focus.go1')
@@ -1027,25 +1015,24 @@ test('an urgent paired worktree gets the first shortcut and opens on this deskto
   delete remote.open
   host.respond('workspace.list', list())
   await fresh()
-  assert.equal(lastButton('focus')?.text, 'Focus ● 기다림 1')
+  assert.equal(lastButton('focus')?.text, 'Focus 1')
   assert.equal(lastButton('focus-1')?.visible, false)
   assert.equal(await worker!.command('focus.go1'), 'nothing to go to')
 })
 
-test('changing the shortcut limit updates the buttons and commands without changing the panel or totals', async () => {
+test('changing the shortcut limit only changes visible buttons', async () => {
   const workspaces = list(...['a', 'b', 'c', 'd'].map((id) => row('working', false, { id, name: id })))
   const host = await start({ workspaces })
   await fresh()
   const posts = worker!.posts.length
-  assert.equal(lastButton('focus-3')?.visible, true)
+  assert.equal(lastButton('focus-3')?.visible, false)
   for (const limit of [2, 0, 1, 3]) {
     host.respond('settings.get', { settings: { statusBarShortcuts: limit } })
     await fresh()
     assert.equal(worker!.posts.length, posts)
-    assert.equal(lastButton('focus')?.text, 'Focus ● 작업 4')
+    assert.equal(lastButton('focus')?.text, 'Focus 4')
     for (const n of [1, 2, 3]) {
       assert.equal(lastButton(`focus-${n}`)?.visible, n <= limit)
-      if (n > limit) assert.equal(await worker!.command(`focus.go${n}`), 'nothing to go to')
     }
   }
   assert.deepEqual(host.callsOf('workspace.open'), [])
@@ -1054,14 +1041,15 @@ test('changing the shortcut limit updates the buttons and commands without chang
 })
 
 test('a restart restores buttons and their commands even if the saved panel needs no change', async () => {
-  const host = await start()
+  const settings = { statusBarShortcuts: 1 }
+  const host = await start({ settings })
   await fresh()
   const storage = host.data().storage
   await worker!.deactivate()
-  const again = await start({ storage })
+  const again = await start({ storage, settings })
   await fresh()
   assert.equal(worker!.posts.length, 0)
-  assert.equal(lastButton('focus')?.text, 'Focus ● 작업 1')
+  assert.equal(lastButton('focus')?.text, 'Focus 1')
   assert.equal(lastButton('focus-1')?.text, '● Fix login')
   assert.equal(lastButton('focus-2')?.visible, false)
   await worker!.command('focus.go1')
@@ -1069,7 +1057,7 @@ test('a restart restores buttons and their commands even if the saved panel need
 })
 
 test('a failed button update disables its command and retries only that slot on an unchanged refresh', async () => {
-  const host = await start()
+  const host = await start({ settings: { statusBarShortcuts: 1 } })
   host.respond('statusBar.update', ({ id }: { id: string }) => {
     if (id === 'focus-1') throw new Error('temporarily unavailable')
     return { ok: true }
@@ -1134,7 +1122,7 @@ test('a folder workspace of a paired server (a bot home) opens with workspace.op
 
 test('a bot of a paired server gets a status bar button, which opens its folder', async () => {
   const { remote } = fakeRemote(async () => ({ envs: [workEnv], sources: sourcesFromPs('e-work', psResult) }))
-  const host = await start({ remote })
+  const host = await start({ remote, settings: { statusBarShortcuts: 3 } })
   await focus('elsewhere')
   const bot = (await fresh()).bots.folded[0]!
   await worker!.request('focus.pin', { id: bot.id, pinned: true })
