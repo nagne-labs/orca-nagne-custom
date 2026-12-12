@@ -2,12 +2,15 @@
 import type { Completion, FocusItem, FocusSnapshot } from './focus/model'
 
 export type CloseAction = 'stop' | 'remove'
+export type CloseBlock = 'expired' | 'review' | 'target' | 'checkout' | 'terminals' | 'connection'
+export type CloseReply<T> = T | { blocked: CloseBlock }
 export type CloseReview = {
   token: string
   machine: string
   title: string
   path: string
   count: number
+  inactiveCount?: number
   names: string[]
   checkoutBranch?: string
 }
@@ -30,10 +33,10 @@ declare module 'orca' {
     /** End follow-up for this visit. The usual idle age rule determines placement. */
     'focus.dismissSeen': { input: { id: string; seenAt: number }; output: FocusSnapshot }
     /** Only the worker knows the handles. Each confirmation consumes its own short-lived token. */
-    'focus.reviewClose': { input: { id: string }; output: CloseReview }
-    'focus.confirmClose': { input: { token: string; action: CloseAction }; output: { token: string } }
+    'focus.reviewClose': { input: { id: string }; output: CloseReply<CloseReview> }
+    'focus.confirmClose': { input: { token: string; action: CloseAction }; output: CloseReply<{ token: string }> }
     'focus.cancelClose': { input: { token: string }; output: null }
-    'focus.executeClose': { input: { token: string }; output: CloseResult }
+    'focus.executeClose': { input: { token: string }; output: CloseReply<CloseResult> }
     /** Search quiet workspaces beyond the normal per-environment preview. */
     'focus.searchQuiet': { input: { query: string }; output: { items: FocusItem[]; hidden: number } }
     /** Pin or unpin a workspace or bot without changing its activity. */

@@ -167,6 +167,12 @@ describe('finding the Orca CLI', () => {
 describe('paired workspace navigation', () => {
   const source = sourcesFromPs('work / pc', psResult)[2]!
   const worktreeId = source.worktreeId!
+  const scope = ['--environment', source.env, '--worktree', 'identity:wt2:local:5e21']
+  const worktree = { id: worktreeId, identity: { key: 'wt2:local:5e21' }, hostId: 'local', isArchived: false,
+    path: source.ws.path, git: { path: source.ws.path } }
+  const live = { worktreeId, executionHostId: 'local', connected: true, orphaned: false, ptyId: 'pty', incarnationId: 'inc' }
+  const inactive = { ...live, ptyId: null, incarnationId: null, handle: 'term_1', tabId: 'old', leafId: 'leaf' }
+  const created = { ...live, handle: 'term_new', tabId: 'new', paneKey: 'new:split' }
 
   test('the desktop client comes from the running macOS or Windows app', () => {
     const client = 'app.asar.unpacked/out/cli/runtime/client.js'
@@ -184,23 +190,61 @@ describe('paired workspace navigation', () => {
       assert.equal(cli, 'custom CLI')
       assert.deepEqual(args, ['terminal', 'list', '--environment', source.env, '--worktree', 'identity:wt2:local:5e21'])
       return { terminals: [
-        { worktreeId, handle: 'term_1', tabId: 'orphan', orphaned: true },
-        { worktreeId, handle: 'term_2', tabId: 'other', connected: true },
-        { worktreeId, handle: 'term_1', tabId: 'agent', leafId: 'split', connected: true }
+        { ...live, handle: 'term_1', tabId: 'orphan', orphaned: true },
+        { ...live, handle: 'term_2', tabId: 'other' },
+        { ...live, handle: 'term_1', tabId: 'agent', leafId: 'split' }
       ] }
     }, async (target) => { calls.push(target); return true })
     assert.equal(await remote.open!(source, 'custom CLI', () => true), true)
     assert.deepEqual(calls, [{ executionHostId: 'runtime:work%20%2F%20pc', worktreeId, tabId: 'agent', leafId: 'split' }])
   })
 
-  test('an empty inventory requests just the workspace and honors a desktop refusal', async () => {
-    const calls: RevealTarget[] = []
-    const remote = createCliRemote('orca', async () => ({ terminals: [] }), async (target) => {
-      calls.push(target)
-      return false
-    })
-    assert.equal(await remote.open!(source, '', () => true), false)
-    assert.deepEqual(calls, [{ executionHostId: 'runtime:work%20%2F%20pc', worktreeId, tabId: 'focus:workspace-only' }])
+  test('an empty checkout or one with only a sleeping tab gets one plain shell revealed on this desktop', async () => {
+    for (const terminals of [[], [inactive]]) {
+      const calls: string[][] = []
+      const targets: RevealTarget[] = []
+      const remote = createCliRemote('orca', async (_, args) => {
+        calls.push(args)
+        if (args[1] === 'list') return { terminals, totalCount: terminals.length, truncated: false }
+        if (args[1] === 'show') return { worktree }
+        return { terminal: created }
+      }, async (target) => { targets.push(target); return !terminals.length })
+      assert.equal(await remote.open!(source, '', () => true), !terminals.length)
+      assert.deepEqual(calls, [['terminal', 'list', ...scope], ['worktree', 'show', ...scope], ['terminal', 'create', ...scope]])
+      assert.deepEqual(targets, [{ executionHostId: source.ws.hostId, worktreeId, tabId: 'new', leafId: 'split' }])
+    }
+  })
+
+  test('incomplete, disconnected or ambiguous inventories never trigger creation', async () => {
+    for (const result of [{ terminals: [] }, { terminals: [], truncated: true, totalCount: 0 },
+      { terminals: [], truncated: false, totalCount: 1 },
+      ...[{ ...inactive, connected: false }, { ...inactive, orphaned: true }, { ...inactive, incarnationId: undefined }]
+        .map((pane) => ({ terminals: [pane], totalCount: 1, truncated: false }))]) {
+      const remote = createCliRemote('orca', async (_, args) => {
+        assert.equal(args[1], 'list')
+        return result
+      }, async () => { throw new Error('unexpected navigation') })
+      assert.equal(await remote.open!(source, '', () => true), false)
+    }
+  })
+
+  test('a changed checkout, superseded click or mismatched receipt never activates another pane', async () => {
+    for (const reason of ['moved', 'archived', 'superseded', 'receipt', 'late']) {
+      let current = true
+      let createdCount = 0
+      const remote = createCliRemote('orca', async (_, args) => {
+        if (args[1] === 'list') return { terminals: [], totalCount: 0, truncated: false }
+        if (args[1] === 'show') {
+          if (reason === 'superseded') current = false
+          return { worktree: { ...worktree, isArchived: reason === 'archived', id: reason === 'moved' ? 'other' : worktree.id } }
+        }
+        if (reason === 'late') current = false
+        createdCount++
+        return { terminal: { ...created, worktreeId: reason === 'receipt' ? 'other' : worktreeId } }
+      }, async () => { throw new Error('unexpected navigation') })
+      assert.equal(await remote.open!(source, '', () => current), false)
+      assert.equal(createdCount, ['receipt', 'late'].includes(reason) ? 1 : 0)
+    }
   })
 
   test('a lost connection, incomplete result or changed worktree never moves the desktop', async () => {

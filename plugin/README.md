@@ -18,7 +18,8 @@ the `orca-` prefix and the plugin id does not).
 - **작업 중에는 회전 아이콘이 보이고 완료되면 초록색 ✓로 바뀝니다.** 행을 열면 회색 점으로 바뀌고 완료 개수에서 빠집니다. 기본 설정에서는
   다른 작업공간으로 이동하거나 Orca를 다시 열어도 이 행이 남습니다. 행을 다시 눌러 작업을 이어가세요.
   새 작업이 시작되면 같은 행이 작업 중으로 바뀝니다. 회색 점만 지울 때는 − 또는 ×의 첫 화면에서 해당 옵션을 누르세요. 고정한 행은 먼저 고정을 해제하세요.
-- **작업공간 행에 마우스를 올리거나 키보드로 이동하면 별 옆에 × 아이콘이 나타납니다.** 기기, 경로와 터미널 수를 확인하세요.
+- **터미널을 닫은 Git 작업공간도 행을 눌러 다시 열 수 있습니다.** 기존 터미널이 있으면 그 탭으로 이동합니다. 터미널이 없거나 실행이 끝난 탭만 남았으면 해당 기기의 작업공간에 새 셸을 열고 현재 창에서 활성화합니다. 이전 명령이나 에이전트는 다시 실행하지 않습니다.
+- **작업공간 행에 마우스를 올리거나 키보드로 이동하면 별 옆에 × 아이콘이 나타납니다.** 기기, 경로와 터미널 수를 확인하세요. 실행이 끝난 탭은 종료 대상에서 제외하고 삭제 전에 별도로 표시합니다.
   - **터미널만 종료… → 터미널 N개 종료**를 누르면 실행 중인 명령과 터미널 에이전트를 중단하고 파일은 유지합니다. 분리 실행한 작업과 봇 채팅은 계속될 수 있습니다.
   - **작업공간 삭제… → 체크아웃 폴더 삭제**는 보조 Git 작업공간의 세션과 폴더를 제거하고 브랜치는 남깁니다. 기본 체크아웃과 `main`은 삭제할 수 없습니다. 변경 파일이 있는 폴더를 강제 삭제하지 않습니다.
   - 저장하지 않은 작업은 사라질 수 있습니다. 두 단계 모두 취소할 수 있습니다. 대상이 바뀌거나 60초가 지나면 확인을 다시 받아야 합니다. 완료 후 목록으로 바로 돌아옵니다. 실패하거나 일부만 종료되면 안내가 남습니다.
@@ -57,7 +58,8 @@ the `orca-` prefix and the plugin id does not).
   stays in the list across workspace switches and restarts. Press it again to continue. New work
   updates the same row. Use − or the separate clear-dot option on the first × screen. Unstar a pinned row first. Closing the last
   terminal also ends retention.
-- **Hover or move keyboard focus to a workspace to reveal × beside the star.** Check the computer, path and terminals.
+- **Reopen a Git workspace** by pressing its row. Focus activates a live terminal in this window. If none is running, it opens a plain shell on the owning computer without replaying commands or resuming agents.
+- **Hover or move keyboard focus to a workspace to reveal × beside the star.** Check the computer, path and terminals. Inactive tabs are listed separately before removal and excluded from the stop count.
   - **Stop terminals only… → Stop N terminals** interrupts commands and terminal agents and keeps files. Detached processes and bot chats may keep running.
   - **Remove workspace… → Delete checkout folder** stops sessions and removes a secondary Git checkout. The branch stays. The primary checkout and `main` are protected from removal. Focus never forces deletion of uncommitted changes.
   - Unsaved work can be lost. Cancel at either step. Changes to the selection or a 60-second timeout require a new review. Focus returns to the list automatically and keeps any warning or partial result visible.
@@ -156,10 +158,9 @@ Version history and fixed problems: [CHANGELOG.md](CHANGELOG.md).
   sidebar, so Back from the bot goes one place further back than the screen you came from (read
   from Orca 1.4.304's code). The CLI cannot open folder workspaces either, so the plugin cannot
   work around it; it needs a fix in Orca.
-- **Paired navigation depends on Orca's desktop client.** Focus prefers a host-qualified workspace
-  from `workspace.list`. On Orca 1.4.305 it reads the paired terminal list at click time and calls
-  `terminal.reveal` on the current desktop with the paired host and worktree ids. For an empty
-  workspace it relies on Orca activating the workspace before looking up a tab. These internal
+- **Paired navigation depends on Orca's desktop client.** Focus can open a live host-qualified
+  workspace from `workspace.list`. Otherwise it reads the paired terminal list on click and calls
+  `terminal.reveal` on the current desktop with the host, worktree and actual tab ids. These internal
   interfaces can change with Orca updates. Paired folder workspaces use `workspace.open` directly.
 - **A `Done` mark on a paired server** clears when you open it through Focus, mark it as seen or its
   agent starts again. A failed switch keeps the mark.
@@ -200,10 +201,11 @@ orca plugin open <publisher>.nagne-custom --panel focus   # e.g. local.nagne-cus
 ### Access it asks for
 
 `workspace:read` (list workspaces, projects and their agent status), `agent:read` (agent status
-events and task titles), `workspace:write` (only `workspace.open`, to jump to a row),
+events and task titles), `workspace:write` (`workspace.open` and `terminal.focus`),
 `storage:own` (remember what finished and which rows are starred), `settings:own`,
 `notifications:show` (only when the setting is on). As a trusted worker it also runs the Orca CLI
-bundled with Orca to read paired servers, show the Focus panel and, after two explicit confirmations,
+bundled with Orca to read paired servers, show the Focus panel, open a plain shell when you
+select a Git checkout with no running terminals and, after two explicit confirmations,
 close the reviewed terminal handles or remove a verified secondary Git checkout on the selected machine. It uses the running app's bundled
 client for local desktop navigation, and reads each local bot's `bot.json` for its picture.
 
