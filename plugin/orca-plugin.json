@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.9.7",
+  "version": "0.9.8",
   "description": "Focus groups workspaces by machine and folds idle workspaces after three days. Starred workspaces and bots stay on top. The status bar shows totals and up to three shortcuts.",
   "license": "MIT",
   "engines": {

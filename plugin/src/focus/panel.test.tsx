@@ -199,13 +199,14 @@ test('an idle checkout can be removed only through the dedicated second confirma
   const host = mockHost({ requests: {
     'focus.list': () => ({ ...showcase, environments: [{ ...home, active: [row] }] }),
     'focus.reviewClose': () => ({ token: 'first', machine: 'Work', title: 'api', path: '/work/api',
-      count: 0, names: [], checkoutBranch: 'topic' }),
+      count: 0, names: [], inactiveCount: 1, checkoutBranch: 'topic' }),
     'focus.confirmClose': ({ action }) => { calls.push(action); return { token: 'second' } },
     'focus.executeClose': ({ token }) => { calls.push(token); return { removed: true, total: 0, closed: 0, uncertain: false } }
   } })
   panel = await mount(panelModule, { host, locale: 'ko' })
   await panel.press({ type: 'IconButton', label: `${row.title} 작업공간 닫기…` })
   assert.equal(panel.find({ type: 'Button', text: '터미널만 종료…' }), null)
+  assert.ok(panel.find({ text: /실행이 끝난 탭 1개/ }))
   assert.equal(panel.find({ type: 'Button', text: '체크아웃 폴더 삭제' }), null)
   await panel.press({ type: 'Button', text: '작업공간 삭제…' })
   assert.deepEqual(calls, ['remove'])
@@ -234,6 +235,24 @@ test('a blocked checkout names the workspace and Git item without guessing a ses
   assert.ok(panel.find({ text: /Untracked files blocked removal.*node_modules/ }))
   assert.equal(panel.find({ text: /active sessions/ }), null)
   assert.ok(panel.find({ type: 'IconButton', label: 'Dismiss notice' }))
+})
+
+test('a changed terminal inventory and an expired review give different next steps', async () => {
+  let attempts = 0
+  const host = mockHost({ requests: {
+    'focus.list': () => showcase,
+    'focus.reviewClose': () => !attempts++ ? { blocked: 'terminals' as const } :
+      { token: 'first', machine: 'Work', title: 'api', path: '/work/api', count: 1, names: [] },
+    'focus.confirmClose': () => ({ blocked: 'expired' as const })
+  } })
+  panel = await mount(panelModule, { host, locale: 'en' })
+  const close = { type: 'IconButton', label: 'Close api · Fix login redirect…' }
+  await panel.press(close)
+  assert.ok(panel.find({ text: /Check the workspace tabs/ }))
+  await panel.press(close)
+  await panel.press({ type: 'Button', text: 'Stop terminals only…' })
+  assert.ok(panel.find({ text: /60-second review expired/ }))
+  assert.equal(panel.find({ text: /Check the workspace tabs/ }), null)
 })
 
 test('a failed review and a partial stop leave the list usable with a dismissible warning', async () => {
@@ -679,7 +698,7 @@ test('a bot row of a paired server is pressable and asks the worker to open it',
   assert.deepEqual(log.opened, ['e-home folder:1'])
 })
 
-for (const locale of ['ko', 'en']) test(`paired clicks send their full row id without an availability notice (${locale})`, async () => {
+for (const locale of ['ko', 'en']) test(`paired clicks send their full row id and explain a failed switch (${locale})`, async () => {
   const work = threeEnvironments.environments[1]!
   const row = { ...work.older[0]!, status: 'working' as const }
   const snapshot = { ...threeEnvironments, environments: threeEnvironments.environments.map((s) => (s === work ? { ...work, active: [row], older: [] } : s)) }
@@ -699,7 +718,7 @@ for (const locale of ['ko', 'en']) test(`paired clicks send their full row id wi
   assert.deepEqual(opened, ['e-work identity:wt2:local:0a56'])
   assert.equal(panel.find({ type: 'Callout' }), null)
   await panel.press({ role: 'button', text: /my-project/ })
-  assert.equal(panel.find({ type: 'Callout' }), null)
+  assert.ok(panel.find({ type: 'Callout', text: locale === 'ko' ? /새로고침/ : /Refresh Focus/ }))
   assert.deepEqual(panel.errors, [])
   assert.deepEqual(panel.warnings, [])
 })
