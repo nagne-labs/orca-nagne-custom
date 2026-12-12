@@ -69,7 +69,9 @@ For a folder install, update your checkout and run `orca plugin update local.nag
 
 **Open a paired workspace in your current Orca window** from a Focus row or a status bar shortcut. For example, selecting a home project at work leaves the desktop at home on its current workspace.
 
-**Open a green completion to keep it available for follow-up.** Its row stays in the list with a ✓. Press it again to return, or use × to move it to Quiet while keeping the workspace open.
+**A spinner turns into a green checkbox when work finishes.** Open the row to mark it with a gray dot and keep it available for follow-up. Press it again to return, or use × to move it to Quiet while keeping the workspace open.
+
+Running and waiting bots appear even without a star. A short path distinguishes identically named workspaces on the same machine.
 
 The **Focus** status bar button shows totals across machines. Shortcuts beside it open workspaces in this window, prioritizing requests for input, then finished work, then running agents. Set **Status bar workspace shortcuts** to 0–3. Choose 0 to keep just the totals button.
 

@@ -11,6 +11,9 @@ export type DesktopReveal = (target: RevealTarget) => Promise<boolean>
 
 type DesktopClient = {
   call(method: 'terminal.reveal', target: RevealTarget): Promise<{ result?: { reveal?: { navigated?: boolean } } }>
+  call(method: 'worktree.ps', target: { limit: number }): Promise<{ result: unknown }>
+  call(method: 'terminal.list', target: { limit: number; includeVisualLayouts: false }): Promise<{ result: unknown }>
+  call(method: 'plugins.open', target: { pluginKey: string; panelId: string }): Promise<unknown>
 }
 type ClientModule = {
   RuntimeClient: new (profile: undefined, timeout: number, pairing: null, environment: null) => DesktopClient
@@ -33,16 +36,49 @@ export function desktopClientPath(execPath: string, platform: string): string | 
  * ORCA_USER_DATA_PATH for the running profile. Explicit nulls disable BOTH forms of pairing.
  * Load lazily so an incompatible desktop never breaks the rest of Focus.
  */
-export const revealOnDesktop: DesktopReveal = async (target) => {
+function desktop(timeout: number): DesktopClient {
   const path = desktopClientPath(process.execPath, process.platform)
   if (!path) throw new Error('Open Focus in the Orca desktop app to switch workspaces.')
-  let desktop: DesktopClient
   try {
     const { RuntimeClient } = createRequire(process.execPath)(path) as ClientModule
-    desktop = new RuntimeClient(undefined, 12_000, null, null)
+    return new RuntimeClient(undefined, timeout, null, null)
   } catch {
     throw new Error('Orca desktop client unavailable. Check your Orca installation.')
   }
-  const answer = await desktop.call('terminal.reveal', target)
+}
+
+export const revealOnDesktop: DesktopReveal = async (target) => {
+  const answer = await desktop(12_000).call('terminal.reveal', target)
   return answer.result?.reveal?.navigated === true
+}
+
+/** Tab labels are supplemental. A slow or unavailable terminal list must not stall a refresh. */
+export async function inventory(worktrees: Promise<unknown>, tabs: Promise<unknown>) {
+  const optional = tabs.catch(() => null)
+  const result = await worktrees
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const titles = await Promise.race([optional, new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 120)
+    })])
+    return {
+      worktrees: (result as { worktrees?: unknown } | null)?.worktrees,
+      terminals: (titles as { terminals?: unknown } | null)?.terminals
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Same local reads and panel command as the bundled CLI, without starting a process per call. */
+export async function readDesktopActivity(): Promise<unknown> {
+  const client = desktop(1500)
+  return inventory(
+    client.call('worktree.ps', { limit: 500 }).then((r) => r.result),
+    client.call('terminal.list', { limit: 500, includeVisualLayouts: false }).then((r) => r.result)
+  )
+}
+
+export async function showOnDesktop(pluginKey: string): Promise<void> {
+  await desktop(3000).call('plugins.open', { pluginKey, panelId: 'focus' })
 }
