@@ -192,7 +192,7 @@ export const threeEnvironments: FocusSnapshot = {
       error: null,
       pinned: [],
       active: [],
-      older: [item('e-work identity:wt2:local:0a56', 'my-project', 'idle', { env: 'e-work', agent: null })],
+      older: [item('e-work identity:wt2:local:0a56', 'my-project', 'idle', { env: 'e-work', agent: null, since: NOW - 4 * day })],
       olderHidden: 0
     },
     { id: 'e-lap', name: '💻 맥북', here: false, error: 'connection timed out', pinned: [], active: [], older: [], olderHidden: 0 }
@@ -238,11 +238,11 @@ export const showcase: FocusSnapshot = {
       active: [
         item('s1', 'api · Payment webhook retry', 'input', { agent: 'codex', summary: 'Run the migration?', since: NOW - 2 * min }),
         item('s2', 'web · Dark mode tokens', 'done', { completion: 1, summary: 'Opened a pull request', since: NOW - 4 * min }),
-        item('s3', 'api · Fix login redirect', 'working', { summary: 'Keep the query string', since: NOW - 11 * min }),
+        item('s3', 'api · Fix login redirect', 'working', { canClose: true, summary: 'Keep the query string', since: NOW - 11 * min }),
         item('s4', 'pixel-game · main', 'working', { summary: 'Sword trail effect', since: NOW - 26 * min })
       ],
       older: [
-        item('s6', 'album · Upload retries', 'idle', { agent: null, since: NOW - day }),
+        item('s6', 'album · Upload retries', 'idle', { agent: null, since: NOW - 3 * day }),
         item('s7', 'api · Old idle branch', 'idle', { agent: null, since: NOW - 4 * day }),
         item('s12', 'web · Legacy theme', 'idle', { agent: null, since: NOW - 9 * day })
       ],
@@ -254,8 +254,11 @@ export const showcase: FocusSnapshot = {
       here: false,
       error: null,
       pinned: [],
-      active: [item('s8', 'server-task · OCR upgrade', 'working', { env: 'e-work', agent: 'codex', summary: 'Upgrade the OCR model', since: NOW - 40 * min })],
-      older: [item('s9', 'my-project', 'idle', { env: 'e-work', agent: null, since: NOW - 2 * day }), item('s10', 'server-task · main', 'idle', { env: 'e-work', agent: null, since: NOW - 3 * day })],
+      active: [
+        item('s8', 'server-task · OCR upgrade', 'working', { env: 'e-work', agent: 'codex', summary: 'Upgrade the OCR model', since: NOW - 40 * min }),
+        item('s9', 'my-project', 'idle', { env: 'e-work', agent: null, since: NOW - 2 * day })
+      ],
+      older: [item('s10', 'server-task · main', 'idle', { env: 'e-work', agent: null, since: NOW - 3 * day })],
       olderHidden: 0
     },
     {
