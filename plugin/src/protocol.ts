@@ -11,6 +11,8 @@ export type CloseReview = {
   path: string
   count: number
   inactiveCount?: number
+  /** Running terminals whose tab was closed. They are in `count` and stop with the others. */
+  detachedCount?: number
   names: string[]
   checkoutBranch?: string
 }

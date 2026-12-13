@@ -235,6 +235,59 @@ test('terminal stops require two different single-use confirmations and close ex
   await assert.rejects(closer.execute(final.token), /review/)
 })
 
+// Shapes observed from Orca 1.4.306: a live PTY whose tab was closed, and a pane retained after an operator close.
+const detached = (handle: string) => ({ ...pane(handle), orphaned: true, tabId: `pty:${handle}`, leafId: `pty:${handle}` })
+const exited = { ...pane('term_done'), incarnationId: null, exitCause: { kind: 'operator_close' } }
+type Row = ReturnType<typeof pane>
+
+test('a running terminal whose tab was closed is reviewed and stopped with the others', async () => {
+  const { host, closer, stops } = setup()
+  host.rows.push(detached('term_c'))
+  const first = await closer.review(target.id)
+  assert.equal(first.count, 3)
+  assert.equal(first.detachedCount, 1)
+  const final = closer.confirm(first.token, 'stop')
+  assert.deepEqual(await closer.execute(final.token), { closed: 3, total: 3, uncertain: false })
+  assert.deepEqual(stops(), ['term_a', 'term_b', 'term_c'])
+})
+
+test('a terminal with no tab still needs a complete process identity', async () => {
+  for (const row of [{ ...detached('term_c'), incarnationId: null }, { ...detached('term_c'), tabId: 'tab' },
+    { ...detached('term_c'), leafId: 'pty:other' }, { ...detached('term_c'), connected: false },
+    { ...pane('term_c'), orphaned: undefined }]) {
+    const { host, closer, stops } = setup()
+    host.rows.push(row as Row)
+    await assert.rejects(closer.review(target.id), /terminals/)
+    assert.deepEqual(stops(), [])
+  }
+})
+
+test('a pane Orca reports as exited is retained, never closed, and a restart invalidates approval', async () => {
+  const { host, closer, stops } = setup()
+  host.rows.push(exited as Row)
+  const first = await closer.review(target.id)
+  assert.equal(first.count, 2)
+  assert.equal(first.inactiveCount, 1)
+  assert.deepEqual(await closer.execute(closer.confirm(first.token, 'stop').token), { closed: 2, total: 2, uncertain: false })
+  assert.deepEqual(stops(), ['term_a', 'term_b'])
+
+  for (const restart of [{ incarnationId: 'inc' }, { ptyId: 'term_new' }]) {
+    const again = setup()
+    again.host.rows.push(exited as Row)
+    const final = again.closer.confirm((await again.closer.review(target.id)).token, 'stop')
+    again.host.rows = again.host.rows.map((r) => r.handle === 'term_done' ? { ...r, ...restart } : r)
+    assert.deepEqual(await closeReply(() => again.closer.execute(final.token)), { blocked: 'terminals' })
+    assert.deepEqual(again.stops(), [])
+  }
+
+  const removal = checkoutHost()
+  removal.host.rows = [exited as Row]
+  const review = await removal.closer.review(target.id)
+  assert.equal(review.count, 0)
+  const final = removal.closer.confirm(review.token, 'remove')
+  assert.deepEqual(await removal.closer.execute(final.token), { total: 0, closed: 0, removed: true, uncertain: false })
+})
+
 test('cancel, expiry, host change, replacement PTY or a new pane invalidate approval', async () => {
   for (const reason of ['cancel', 'timeout', 'host', 'replacement', 'added', 'truncated', 'orphaned']) {
     const { host, closer, stops } = setup()
