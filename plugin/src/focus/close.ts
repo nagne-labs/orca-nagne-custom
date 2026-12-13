@@ -37,11 +37,12 @@ export function closeTarget(source: Source, machine: string, title: string, cli:
 type Pane = {
   handle: string; ptyId: string | null; incarnationId: string | null; tabId: string; leafId: string; agentIdentity?: string
   worktreeId: string; executionHostId: string; orphaned: boolean; connected: boolean; title?: string
+  exitCause?: unknown
 }
 type Session = {
   target: CloseTarget; token: string; phase: 'review' | 'final'; expires: number
   checkout?: string; action?: CloseAction
-  panes: { handle: string; identity: string; name: string }[]
+  panes: { handle: string; identity: string; name: string; detached: boolean }[]
   inactive: string[]
 }
 class Blocked extends Error {
@@ -136,8 +137,11 @@ async function list(target: CloseTarget, run: CliRun): Promise<Inventory> {
   const panes: Session['panes'] = []
   const inactive: string[] = []
   for (const row of rows) {
+    // A live PTY whose tab was closed. Orca keys it by its own PTY, so its identity is still complete.
+    const detached = row?.orphaned === true && !!row.ptyId && !!row.incarnationId &&
+      row.tabId === `pty:${row.ptyId}` && row.leafId === row.tabId
     if (!row || row.worktreeId !== target.worktreeId || row.executionHostId !== 'local' ||
-        row.orphaned !== false || row.connected !== true || !/^term_[a-z0-9-]+$/i.test(row.handle) ||
+        (row.orphaned !== false && !detached) || row.connected !== true || !/^term_[a-z0-9-]+$/i.test(row.handle) ||
         handles.has(row.handle) || !row.tabId || !row.leafId) throw new Blocked('terminals')
     const key = JSON.stringify([row.tabId, row.leafId])
     if (keys.has(key)) throw new Blocked('terminals')
@@ -148,9 +152,14 @@ async function list(target: CloseTarget, run: CliRun): Promise<Inventory> {
       inactive.push(JSON.stringify([row.handle, key, row.agentIdentity]))
       continue
     }
+    // Orca recorded an exit and has no process incarnation for the pane: retained, like a sleeping one.
+    if (!detached && row.ptyId && row.incarnationId === null && row.exitCause) {
+      inactive.push(JSON.stringify([row.handle, key, row.agentIdentity, row.ptyId]))
+      continue
+    }
     if (!row.ptyId || !row.incarnationId) throw new Blocked('terminals')
     const identity = JSON.stringify([row.handle, row.incarnationId, row.ptyId, row.tabId, row.leafId])
-    panes.push({ handle: row.handle, identity, name: row.title?.trim().slice(0, 80) || 'Terminal' })
+    panes.push({ handle: row.handle, identity, name: row.title?.trim().slice(0, 80) || 'Terminal', detached })
   }
   return { panes: panes.sort((a, b) => a.handle.localeCompare(b.handle)), inactive: inactive.sort() }
 }
@@ -199,6 +208,7 @@ export function createCloser(lookup: (id: string) => CloseTarget | undefined, no
         const { machine, title, path } = target
         return { token, machine, title, path, count: panes.length, names: panes.slice(0, 3).map((p) => p.name),
           ...(inactive.length ? { inactiveCount: inactive.length } : {}),
+          ...(panes.some((p) => p.detached) ? { detachedCount: panes.filter((p) => p.detached).length } : {}),
           ...(checkout ? { checkoutBranch: target.checkoutBranch } : {}) }
       } finally {
         busy = false

@@ -161,7 +161,7 @@ test('× first reviews the machine and path, then needs two explicit confirmatio
     'focus.list': () => showcase,
     'focus.reviewClose': ({ id }) => {
       calls.push(id)
-      return { token: 'first', machine: 'Work', title: 'api', path: '/work/api', count: 2, names: ['Build', 'Tests'] }
+      return { token: 'first', machine: 'Work', title: 'api', path: '/work/api', count: 2, names: ['Build', 'Tests'], detachedCount: 1 }
     },
     'focus.cancelClose': ({ token }) => { calls.push('cancel-' + token); return null },
     'focus.confirmClose': ({ token }) => { calls.push(token); return { token: 'second' } },
@@ -175,6 +175,7 @@ test('× first reviews the machine and path, then needs two explicit confirmatio
   await panel.press(close)
   assert.ok(panel.find({ text: 'Work · api' }))
   assert.ok(panel.find({ text: '/work/api' }))
+  assert.ok(panel.find({ text: 'Includes 1 running terminal with no open tab.' }))
   assert.equal(panel.find(stop), null)
   await panel.press(cancel)
   await panel.press(close)
