@@ -61,7 +61,7 @@ Focus groups workspaces by computer. Each row shows `project · workspace`, a ta
 
 ### Stop terminals or remove a checkout
 
-Hover over a row or move keyboard focus to it. Select **×** next to the star. Check the computer, path and terminal count before choosing an action. Stopped tabs appear separately during removal review.
+Hover over a row or move keyboard focus to it. Select **×** next to the star. Check the computer, path and terminal count before choosing an action. Stopped tabs appear separately during removal review. Running terminals whose tab was closed are listed and stop with the others.
 
 | Action | Result |
 | --- | --- |

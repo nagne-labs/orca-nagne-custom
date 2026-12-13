@@ -2,6 +2,13 @@
 
 These notes describe each version at the time it shipped. For current behavior, see the [plugin guide](README.md). Download packaged builds from [GitHub Releases](https://github.com/nagne-labs/orca-nagne-custom/releases).
 
+## 0.9.10
+
+### Stop terminals whose tab was closed
+
+- A terminal that keeps running after its tab was closed no longer blocks **×**. The review says how many such terminals there are, and they stop with the others after the same two confirmations.
+- A terminal Orca reports as exited counts as a stopped tab. Focus never stops it, and it does not block removal. If it restarts during the review, Focus stops and asks you to review again.
+
 ## 0.9.9
 
 ### One status bar button and clearer removal errors

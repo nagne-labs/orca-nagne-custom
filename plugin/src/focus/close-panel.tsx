@@ -171,6 +171,10 @@ export function closeScreen(clearDot: (item: FocusItem) => void) {
         <Text size="xs">{ko ? `실행이 끝난 탭 ${review.inactiveCount}개도 작업공간과 함께 사라집니다.`
           : `Removing this workspace also removes its inactive tabs (${review.inactiveCount}).`}</Text>
       ) : null}
+      {review.detachedCount ? (
+        <Text size="xs">{ko ? `탭이 닫힌 채 실행 중인 터미널 ${review.detachedCount}개도 포함됩니다.`
+          : `Includes ${review.detachedCount} running terminal${review.detachedCount === 1 ? '' : 's'} with no open tab.`}</Text>
+      ) : null}
       {names.map((name, i) => <Text key={i} size="xs" truncate>{name}</Text>)}
       {count > names.length ? <Text size="xs" muted>{`+${count - names.length}`}</Text> : null}
       <Row gap="sm" wrap>

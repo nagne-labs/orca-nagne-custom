@@ -1,6 +1,6 @@
 # Orca Nagne Custom code map
 
-This map covers Focus 0.9.9, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
+This map covers Focus 0.9.10, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
 
 ## Where to make a change
 
@@ -39,7 +39,7 @@ This map covers Focus 0.9.9, the sidebar presets and the configuration sync tool
 
 - **Quiet.** Only unstarred idle workspaces qualify after 72 hours. Use the later of workspace activity and terminal output. Keep unknown timestamps visible. Apply the same threshold after clearing a dot or unpinning. Render at most 30 Quiet rows per computer before search. Recent idle rows do not contribute to alerts or totals.
 - **Bots.** Match the reported owner name to exactly one bot on the same machine. Show working or waiting projects through `linked`. Keep the bot chat's state independent so the project contributes only once to alerts and counts.
-- **Stop.** The worker keeps the host, workspace and terminal identifiers. `focus.reviewClose`, `focus.confirmClose` and `focus.executeClose` use two single-use tokens in order within 60 seconds. `focus.cancelClose` cancels the flow. Recheck the remaining terminals and PTY identities before each stop. Do not retry mismatches or partial failures automatically.
+- **Stop.** The worker keeps the host, workspace and terminal identifiers. `focus.reviewClose`, `focus.confirmClose` and `focus.executeClose` use two single-use tokens in order within 60 seconds. `focus.cancelClose` cancels the flow. A live PTY whose tab was closed (`orphaned`, with tab and leaf both `pty:<ptyId>`) is stopped with the others and counted in `detachedCount`. A pane with a PTY, a null incarnation and an `exitCause` counts as inactive and is never stopped. Recheck the remaining terminals and PTY identities before each stop. Do not retry mismatches or partial failures automatically.
 - **Remove.** Verify the host, checkout identity, path, Git metadata, branch and terminals at review and again before execution. `processless` requires both process identifiers to be explicitly null. Exclude those tabs from the stop count and compare them again in `checkPanes`. Protect the primary checkout and `main`. Run `worktree rm` without force only when the host supports branch preservation. Leave terminal shutdown to that operation. Return to the list afterward and dismiss success notices after three seconds.
 - **Missing project.** If the branch and both HEAD values are empty, `checkoutStamp` looks up the primary checkout in that repository. Show the old path only when `missingWorkspaceRoot` confirms a matching stat failure with `ENOENT` on that host. Never unregister a project automatically.
 - **Refresh.** Coalesce local events for 100 ms. Refresh the full list once a minute or on request. Opening Focus, expanding a paired section or switching to a remote workspace can reuse results for 15 seconds. That interval controls cache freshness.

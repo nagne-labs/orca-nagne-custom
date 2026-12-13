@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nagne-custom",
   "name": "orca-nagne-custom",
-  "version": "0.9.9",
+  "version": "0.9.10",
   "description": "Focus groups workspaces by machine and folds idle workspaces after three days. One status bar button shows the total. Hover for details or click to open Focus.",
   "license": "MIT",
   "engines": {
