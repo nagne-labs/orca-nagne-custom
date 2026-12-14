@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { CloseAction, CloseBlock, CloseReply, CloseResult, CloseReview, RemovalIssue } from '../protocol'
 import { LOCAL_ENV, type Source } from './model'
 import { missingWorkspaceRoot } from './desktop'
-import { processless, resolveCli, runCli, selectorOf, type CliRun } from './remote'
+import { detachedPty, processless, resolveCli, runCli, selectorOf, type CliRun } from './remote'
 
 export type CloseTarget = {
   id: string
@@ -138,8 +138,7 @@ async function list(target: CloseTarget, run: CliRun): Promise<Inventory> {
   const inactive: string[] = []
   for (const row of rows) {
     // A live PTY whose tab was closed. Orca keys it by its own PTY, so its identity is still complete.
-    const detached = row?.orphaned === true && !!row.ptyId && !!row.incarnationId &&
-      row.tabId === `pty:${row.ptyId}` && row.leafId === row.tabId
+    const detached = !!row && detachedPty(row)
     if (!row || row.worktreeId !== target.worktreeId || row.executionHostId !== 'local' ||
         (row.orphaned !== false && !detached) || row.connected !== true || !/^term_[a-z0-9-]+$/i.test(row.handle) ||
         handles.has(row.handle) || !row.tabId || !row.leafId) throw new Blocked('terminals')

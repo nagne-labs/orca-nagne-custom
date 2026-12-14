@@ -287,6 +287,12 @@ export function processless(t: Terminal): boolean {
     t.executionHostId === 'local' && !!t.handle && /^term_[a-z0-9-]+$/i.test(t.handle) && !!t.tabId && !!t.leafId
 }
 
+/** A live PTY whose tab was closed: Orca keys it by its own PTY, and `terminal.reveal` reattaches it. */
+export function detachedPty(t: { orphaned?: boolean; connected?: boolean; ptyId?: string | null; incarnationId?: string | null; tabId?: string; leafId?: string | null }): boolean {
+  return t.orphaned === true && t.connected === true && !!t.ptyId && !!t.incarnationId &&
+    t.tabId === `pty:${t.ptyId}` && t.leafId === t.tabId
+}
+
 /** Resolve live panes at click time. Never send input or a wake request to a sleeping agent. */
 export async function resolveTerminal(source: Source, cli: string, run: CliRun, current: () => boolean) {
   const { env, ws, worktreeId } = source
@@ -306,6 +312,9 @@ export async function resolveTerminal(source: Source, cli: string, run: CliRun, 
   const panes = result.terminals.filter((t) => t.connected && !t.orphaned && t.ptyId && t.handle && t.tabId)
   const preferred = preferredTerminal(source.agents)
   if (panes.length) return panes.find((t) => t.handle === preferred) ?? panes[0]
+  // Only detached PTYs left (their tabs were closed, e.g. after a desktop restart): reveal one to reattach it.
+  const detached = result.terminals.filter((t) => detachedPty(t) && t.handle)
+  if (detached.length) return detached.find((t) => t.handle === preferred) ?? detached[0]
 
   // Require a complete inventory with no processes, then verify the checkout before creating.
   if (source.bot || ws.kind !== 'worktree' || !ws.path || !selector.startsWith('identity:') ||
