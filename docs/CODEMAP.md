@@ -1,6 +1,6 @@
 # Orca Nagne Custom code map
 
-This map covers Focus 0.9.10, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
+This map covers Focus 0.9.11, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
 
 ## Where to make a change
 
@@ -23,7 +23,7 @@ This map covers Focus 0.9.10, the sidebar presets and the configuration sync too
 3. For each paired computer, the CLI supplies `worktree ps` and `terminal list`. Focus joins records by host and workspace selector, checks the actual workspace ID and disambiguates matching labels with a short path.
 4. The model reconciles live states, completions and acknowledgments. `buildSnapshot` groups rows by host and separates bots. `groupByAge` classifies idle workspaces. The panel and status bar share these results. `updateJumpButtons` maintains up to three command targets even when the display limit is zero.
 5. The panel requests `focus.list`. The worker emits `focus.changed` when the view changes. Search includes collapsed rows and calls `focus.searchQuiet` for matches beyond the initial limit.
-6. A row and its shortcut share `openRow`. Repeated clicks on one row share a request. `resolveTerminal` looks up live tabs. A complete empty result allows Focus to verify the checkout and open a plain shell. Local tabs use `terminal.focus`. Paired tabs use `terminal.reveal` on the current desktop. Folder workspaces and directly available remote workspaces use `workspace.open`. A failed switch preserves the completion.
+6. A row and its shortcut share `openRow`. Repeated clicks on one row share a request. `resolveTerminal` looks up live tabs. With none, it picks a live PTY whose tab was closed (`detachedPty`); `terminal.reveal` reattaches it. A complete empty result allows Focus to verify the checkout and open a plain shell. Local tabs use `terminal.focus`. Paired tabs use `terminal.reveal` on the current desktop. Folder workspaces and directly available remote workspaces use `workspace.open`. A failed switch preserves the completion.
 
 ### State and lifetime
 
@@ -43,6 +43,7 @@ This map covers Focus 0.9.10, the sidebar presets and the configuration sync too
 - **Remove.** Verify the host, checkout identity, path, Git metadata, branch and terminals at review and again before execution. `processless` requires both process identifiers to be explicitly null. Exclude those tabs from the stop count and compare them again in `checkPanes`. Protect the primary checkout and `main`. Run `worktree rm` without force only when the host supports branch preservation. Leave terminal shutdown to that operation. Return to the list afterward and dismiss success notices after three seconds.
 - **Missing project.** If the branch and both HEAD values are empty, `checkoutStamp` looks up the primary checkout in that repository. Show the old path only when `missingWorkspaceRoot` confirms a matching stat failure with `ENOENT` on that host. Never unregister a project automatically.
 - **Refresh.** Coalesce local events for 100 ms. Refresh the full list once a minute or on request. Opening Focus, expanding a paired section or switching to a remote workspace can reuse results for 15 seconds. That interval controls cache freshness.
+- **Rendering.** `mount` patches the DOM in place (`morph`) instead of replacing it, so the search field keeps an IME composition (Hangul) across repaints. Handlers read `currentTarget`, never the element of the render that created them.
 - **Layout.** Truncate long titles and keep age, × and star columns aligned across projects and bots. [frame-imports.test.ts](../plugin/src/focus/frame-imports.test.ts) guards the panel against Node-only dependencies.
 
 ## Sidebar and global settings

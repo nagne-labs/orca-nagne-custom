@@ -105,13 +105,14 @@ export function jsx(kind: string | ((p: Props) => HTMLElement | null), p: Props)
     el.maxLength = p.maxLength ?? 120
     el.placeholder = p.placeholder ?? ''
     el.value = p.value ?? ''
-    el.oninput = () => p.onChange?.(el.value)
-    el.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) p.onSubmit?.(el.value) }
+    // Handlers read the live node: a repaint patches it with these handlers and drops `el`.
+    el.oninput = (e) => p.onChange?.((e.currentTarget as HTMLInputElement).value)
+    el.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) p.onSubmit?.((e.currentTarget as HTMLInputElement).value) }
   }
   if (el instanceof HTMLSelectElement) {
     for (const option of p.options ?? []) el.add(new Option(option.label, option.value))
     el.value = p.value ?? ''
-    el.onchange = () => p.onChange?.(el.value)
+    el.onchange = (e) => p.onChange?.((e.currentTarget as HTMLSelectElement).value)
   }
   if (el instanceof HTMLImageElement) {
     if (/^assets\/mascots\/[A-Z][0-9]+\.webp$/.test(p.src ?? '')) el.src = '../../' + p.src
@@ -148,10 +149,37 @@ export function jsx(kind: string | ((p: Props) => HTMLElement | null), p: Props)
 }
 export const jsxs = jsx
 
+/**
+ * Patch `from` in place to match `to`. A focused input stays the same node, so an IME composition
+ * (Hangul) and its caret survive every repaint, and scroll and hover need no restoring.
+ */
+function morph(from: Node, to: Node): void {
+  if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) { from.parentNode!.replaceChild(to, from); return }
+  if (!(from instanceof Element) || !(to instanceof Element)) {
+    if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue
+    return
+  }
+  for (const { name } of Array.from(from.attributes)) if (!to.hasAttribute(name)) from.removeAttribute(name)
+  for (const { name, value } of Array.from(to.attributes)) if (from.getAttribute(name) !== value) from.setAttribute(name, value)
+  if (from instanceof HTMLElement && to instanceof HTMLElement) {
+    from.onclick = to.onclick; from.oninput = to.oninput; from.onkeydown = to.onkeydown; from.onchange = to.onchange
+  }
+  const kids = Array.from(to.childNodes)
+  kids.forEach((kid, i) => { const old = from.childNodes[i]; if (old) morph(old, kid); else from.append(kid) })
+  while (from.childNodes.length > kids.length) from.lastChild!.remove()
+  // Properties after children: a select's value needs its options. Never rewrite the field being typed in.
+  if (from instanceof HTMLInputElement && to instanceof HTMLInputElement) {
+    if (from !== document.activeElement && from.value !== to.value) from.value = to.value
+    from.disabled = to.disabled
+  } else if (from instanceof HTMLSelectElement && to instanceof HTMLSelectElement) {
+    if (from.value !== to.value) from.value = to.value
+  } else if (from instanceof HTMLButtonElement && to instanceof HTMLButtonElement) from.disabled = to.disabled
+}
+
 export async function mount(panel: () => unknown, setup: (ctx: Pick<PanelContext, 'subscriptions'>) => void) {
   const root = document.getElementById('focus')!
   const subscriptions: { dispose(): void }[] = []
-  let pending = false, composing = false
+  let pending = false
   let listScroll: number | undefined
   await Promise.all(persisted.map(async (entry) => {
     const saved = await bridge.storage.get(entry.key!).catch(() => null)
@@ -159,11 +187,10 @@ export async function mount(panel: () => unknown, setup: (ctx: Pick<PanelContext
   }))
   const paint = () => {
     pending = false
-    if (composing) return
     const current = document.activeElement
     const keyboardButton = current instanceof HTMLButtonElement && current.matches(':focus-visible')
     const field = current instanceof HTMLInputElement || current instanceof HTMLSelectElement
-    const caret = current instanceof HTMLInputElement ? [current.selectionStart, current.selectionEnd] : null
+    const name = current && (current.getAttribute('aria-label') ?? current.textContent)
     let scroll = window.scrollY
     const tree = panel()
     if (!(tree instanceof HTMLElement)) return
@@ -171,24 +198,20 @@ export async function mount(panel: () => unknown, setup: (ctx: Pick<PanelContext
     const list = (el: HTMLElement) => !!el.querySelector('.IconButton[data-variant="ghost"]')
     if (list(root) && !list(tree)) { listScroll = scroll; scroll = 0 }
     if (listScroll !== undefined && list(tree)) { scroll = listScroll; listScroll = undefined }
-    root.replaceChildren(tree)
-    if (field) {
-      const next = Array.from(root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select'))
-        .find((e) => e.getAttribute('aria-label') === current.getAttribute('aria-label'))
-      next?.focus({ preventScroll: true })
-      if (caret && next instanceof HTMLInputElement) next.setSelectionRange(caret[0] ?? null, caret[1] ?? null)
-    } else if (keyboardButton) {
-      const name = current.getAttribute('aria-label') ?? current.textContent
-      const next = Array.from(root.querySelectorAll('button')).find((b) => (b.getAttribute('aria-label') ?? b.textContent) === name)
-      next?.focus({ preventScroll: true })
+    if (root.firstChild) morph(root.firstChild, tree)
+    else root.append(tree)
+    // Patching keeps focus on the same node. Follow the name if that node was rebuilt or, for a row
+    // button, now shows another row because the list reordered.
+    const label = (e: Element) => e.getAttribute('aria-label') ?? e.textContent
+    if ((field || keyboardButton) && (!current.isConnected || (keyboardButton && label(current) !== name))) {
+      Array.from(root.querySelectorAll<HTMLElement>(field ? 'input,select' : 'button'))
+        .find((e) => label(e) === name)?.focus({ preventScroll: true })
     }
     window.scrollTo(0, scroll)
   }
   schedule = () => {
     if (!pending) { pending = true; queueMicrotask(paint) }
   }
-  root.addEventListener('compositionstart', () => { composing = true })
-  root.addEventListener('compositionend', () => { composing = false; schedule() })
   // Update only the on-screen age labels. No worker calls or panel rerenders.
   const ages = setInterval(() => {
     if (!document.hidden) root.querySelectorAll('time').forEach((el) => { el.textContent = age(Number(el.dataset.at)) })
