@@ -1,6 +1,6 @@
 # orca-nagne-custom 코드맵
 
-Focus 0.9.10 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
+Focus 0.9.11 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
 
 ## 변경할 곳 찾기
 
@@ -8,7 +8,7 @@ Focus 0.9.10 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한�
 | --- | --- | --- |
 | 기기별 목록, Quiet, 완료·확인, 정렬, 이름 중복 | [model.ts](../plugin/src/focus/model.ts) · `liveStatus`, `advanceFinished`, `reconcileCompletions`, `advanceSeen`, `buildSnapshot`, `groupByAge`, `locations` | [model.test.ts](../plugin/src/focus/model.test.ts) |
 | 행 표시, 열 너비, 아이콘, 접힘, 검색, 한국어·영어 문구 | [panel.tsx](../plugin/src/focus/panel.tsx) · `Environment`, `Bots`, `StarRow`, `Line`, `StatusMark`, `resultsFor`, `visibleCompletions` | [panel.test.tsx](../plugin/src/focus/panel.test.tsx) |
-| 실제 패널 진입점, DOM, 테마, 마우스·키보드 | [panel.html](../plugin/src/focus/panel.html)에서 [frame.ts](../plugin/src/focus/frame.ts)의 `mount`로 TSX를 그립니다. [panel.css](../plugin/src/focus/panel.css)가 아이콘과 열의 표시 방식을 정합니다. | 설치한 패널에서 마우스·키보드, 좁은 폭과 스크롤 위치 확인 |
+| 실제 패널 진입점, DOM, 테마, 마우스·키보드 | [panel.html](../plugin/src/focus/panel.html)에서 [frame.ts](../plugin/src/focus/frame.ts)의 `mount`로 TSX를 그립니다. 다시 그릴 때 DOM을 교체하지 않고 제자리에서 고쳐(`morph`) 한글 조합 중인 검색창을 유지합니다. [panel.css](../plugin/src/focus/panel.css)가 아이콘과 열의 표시 방식을 정합니다. | 설치한 패널에서 마우스·키보드, 좁은 폭과 스크롤 위치 확인 |
 | × 종료·삭제 검토, 두 번의 확인과 삭제 차단 안내 | [close-panel.tsx](../plugin/src/focus/close-panel.tsx) · `reviewClose`, `closeScreen`, `closeNotice`와 [close.ts](../plugin/src/focus/close.ts) · `closeTarget`, `checkoutStamp`, `removalIssue`, `createCloser` | [close.test.ts](../plugin/src/focus/close.test.ts), 패널·워커 통합 테스트 |
 | 로컬·원격 갱신, 알림, 상태 표시줄, 행 전환 | [focus/worker.ts](../plugin/src/focus/worker.ts) · `activateFocus`, `localSources`, `readRemote`, `refreshHost`, `publish`, `updateJumpButtons`, `openRow` | [worker.test.ts](../plugin/src/focus/worker.test.ts) |
 | 작업공간 식별자, CLI 응답, 에이전트 상태, 원격 탭 선택 | [remote.ts](../plugin/src/focus/remote.ts) · `sourcesFromPs`, `localActivityFromPs`, `agentsOf`, `createCliRemote` | [remote.test.ts](../plugin/src/focus/remote.test.ts) |
@@ -24,7 +24,7 @@ Focus 0.9.10 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한�
 4. 모델이 작업 중·입력 대기·완료를 판정하고 확인 기록을 반영합니다. `buildSnapshot`이 기기별 행과 봇을 나누고, `groupByAge`가 비활성 행을 분류합니다. 패널과 상태 표시줄은 같은 결과를 사용합니다.
    `statusBarText`가 합계와 마우스를 올렸을 때 보이는 상태별 개수를 만듭니다. `updateJumpButtons`는 표시 개수(기본 0)와 별도로 명령용 대상을 최대 3개 유지합니다.
 5. 패널이 `focus.list`로 목록을 요청합니다. 워커는 표시 내용이 바뀌면 `focus.changed`를 보냅니다. 검색은 접힌 행까지 읽고, 목록 한도를 넘긴 Quiet 항목만 `focus.searchQuiet`로 추가 조회합니다.
-6. 행과 하단 바로가기는 `openRow`를 공유합니다. 같은 행의 동시 요청은 한 번만 처리합니다. Git 작업공간은 `resolveTerminal`로 실제 탭을 조회합니다. 실행 중인 터미널이 없다는 완전한 응답을 받으면 체크아웃을 검증하고 명령 없이 셸 하나를 엽니다. 로컬은 `terminal.focus`, 원격은 현재 데스크톱에서 `terminal.reveal`을 호출합니다. 폴더와 Orca가 직접 제공하는 활성 원격 작업공간은 `workspace.open`을 씁니다. 전환 실패 시 완료 표시가 유지됩니다.
+6. 행과 하단 바로가기는 `openRow`를 공유합니다. 같은 행의 동시 요청은 한 번만 처리합니다. Git 작업공간은 `resolveTerminal`로 실제 탭을 조회합니다. 탭이 없으면 탭이 닫힌 채 실행 중인 PTY(`detachedPty`)를 골라 `terminal.reveal`로 다시 붙입니다. 실행 중인 터미널이 없다는 완전한 응답을 받으면 체크아웃을 검증하고 명령 없이 셸 하나를 엽니다. 로컬은 `terminal.focus`, 원격은 현재 데스크톱에서 `terminal.reveal`을 호출합니다. 폴더와 Orca가 직접 제공하는 활성 원격 작업공간은 `workspace.open`을 씁니다. 전환 실패 시 완료 표시가 유지됩니다.
 
 삭제를 검토할 때 브랜치와 두 HEAD 값이 모두 비어 있으면 `checkoutStamp`가 같은 저장소의 기본 작업공간을 찾습니다. `desktop.ts`의 `missingWorkspaceRoot`가 해당 기기에서 같은 경로의 파일 상태를 조회해 ENOENT를 확인한 경우에만 이전 등록 경로를 안내합니다. 프로젝트 등록을 자동 해제하지 않습니다.
 

@@ -2,6 +2,13 @@
 
 These notes describe each version at the time it shipped. For current behavior, see the [plugin guide](README.md). Download packaged builds from [GitHub Releases](https://github.com/nagne-labs/orca-nagne-custom/releases).
 
+## 0.9.11
+
+### Korean search and reattaching a running session
+
+- Search works while you type in Korean. Results follow each syllable as it is composed, and **×** closes search even while a syllable is unfinished. Before, the panel stopped redrawing until the syllable was committed.
+- Opening a paired computer's workspace no longer fails when its only terminal is still running but has lost its tab, for example after that computer's Orca restarted. Focus reveals that terminal, and Orca gives it a tab again. Focus still never opens a second shell next to a running process.
+
 ## 0.9.10
 
 ### Stop terminals whose tab was closed

@@ -756,6 +756,40 @@ test('a paired worktree reveals the current terminal on this desktop without act
   assert.equal(host.callsOf('workspace.open').length, 0)
 })
 
+// Shape observed on Orca 1.4.308 after a desktop restart: the agent's PTY lives on with no tab.
+test('a paired worktree whose only terminal lost its tab reveals that PTY instead of failing', async () => {
+  const worktreeId = psResult.worktrees[2]!.worktreeId
+  const detached = (extra: object) => ({ worktreeId, handle: 'term_1', connected: true, orphaned: true, ptyId: 'pty-1',
+    incarnationId: 'inc-1', tabId: 'pty:pty-1', leafId: 'pty:pty-1', executionHostId: 'local', ...extra })
+  for (const [terminal, revealed] of [
+    [detached({}), true],
+    [detached({ tabId: 'tab', leafId: 'pane' }), false],
+    [detached({ incarnationId: null }), false],
+    [detached({ connected: false }), false]
+  ] as const) {
+    const cli: string[][] = []
+    const targets: unknown[] = []
+    const remote = createCliRemote('orca', async (_bin, args) => {
+      cli.push(args)
+      if (args[0] === 'environment') return { environments: [{ id: 'e-work', name: 'orca-Work' }] }
+      if (args[0] === 'worktree' && args[1] === 'ps') return psResult
+      return { terminals: [terminal], totalCount: 1, truncated: false }
+    }, async (target) => {
+      targets.push(target)
+      return true
+    })
+    await start({ remote })
+    const work = (await fresh()).environments[1]!.active[0]!
+    assert.deepEqual(await worker!.request('focus.open', { id: work.id }), { opened: revealed })
+    assert.deepEqual(targets, revealed
+      ? [{ worktreeId, executionHostId: 'runtime:e-work', tabId: 'pty:pty-1', leafId: 'pty:pty-1' }]
+      : [])
+    assert.equal(cli.some((args) => args[1] === 'create'), false)
+    await worker!.deactivate()
+    worker = undefined
+  }
+})
+
 test('a listed host-qualified workspace opens through Orca even with a matching id on another server', async () => {
   const sources = sourcesFromPs('e-work', psResult)
   const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources }))
