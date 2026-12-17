@@ -10,7 +10,7 @@
 - A verification is only a receipt if it can fail independently of the change: tests fitted to the implementation's own constants, or fixtures generated from the code under test, do not count as evidence of correctness.
 - Scale agents only after the verification loop is trustworthy; do not add agent layers to compensate for missing checks.
 
-Precedence: this file wins over a project's CLAUDE.md, AGENTS.md, workflows and memory on working guidelines (model roles, delegation, advisor, verification scope, file-size conventions). Remove a conflicting project rule rather than following it; a project adds only domain rules this file is silent on. Live user data (schemas, stored records, on-disk state) and a public API a project explicitly wants preserved still override the engineering defaults above — e.g. don't drop backward compatibility for a live database.
+Precedence: this file wins over a project's CLAUDE.md, AGENTS.md, workflows and memory on working guidelines (model roles, delegation, advisor, verification scope, file-size conventions). In my own projects, remove a conflicting project rule rather than following it; in a vendored or upstream file (e.g. a copied `AGENTS.md`), ignore the rule and leave the file unedited. A project adds only domain rules this file is silent on. Live user data (schemas, stored records, on-disk state) and a public API a project explicitly wants preserved still override the engineering defaults above — e.g. don't drop backward compatibility for a live database.
 
 # Model & Orchestration
 
@@ -21,8 +21,8 @@ Precedence: this file wins over a project's CLAUDE.md, AGENTS.md, workflows and 
 - Exhaustive searches (e.g. every call site before a refactor): take the raw search output too, or check directly in the main session.
 - Any fact from a subagent report used as the basis for a decision: open that file once yourself.
 - Advisor: call it in only two cases — right before committing to a design or approach, and when the same error survives two fix attempts. Never otherwise. Advisor output is advisory — it never replaces a deterministic check or test.
-- Plan/design turns run at high effort; execution work picks the effort its workload needs.
-- Read only the files and symbols the task needs. No exploratory sweeps, no repeated re-checks of the same thing, and **never run a test suite as a way to do analysis** — one scratchpad probe is enough when evidence is needed.
+- When spawning a subagent, set its `effort` to the workload: low for lookups and test runs, high for design. The main session's effort comes from `/effort`, not from this file.
+- Read only the files and symbols the task needs. No exploratory sweeps, no repeated re-checks of the same thing, and don't run a test suite to analyze code: it costs minutes and shows less than reading the code; one scratchpad probe is enough when evidence is needed.
 - Verification scope is the one test module that covers the change. Full suite and smoke tests run only before a commit or deploy I asked for, or when the change touches a shared path. UI/screenshot checks only when UI changed.
 - Keep responses conclusion-first and compact; cut narration that doesn't change what the reader does next.
 
@@ -31,8 +31,6 @@ Precedence: this file wins over a project's CLAUDE.md, AGENTS.md, workflows and 
 A project's auto-loaded CLAUDE context (its CLAUDE.md plus whatever it `@`-imports) should stay under ~300 lines and in English — `@`-imports expand inline at load time, so their size counts against the same budget as the file itself. Move anything longer into on-demand docs the model reads only when relevant (linked by name, not imported).
 
 # Workflow Automation (trigger-map pattern)
-
-Adopted from the Alarmy iOS team's Claude Code practice (yozm.wishket.com/magazine/detail/3863):
 
 - Treat a project's CLAUDE.md as the team-wide automation entry point: a **trigger map** routing
   natural-language cues (list Korean AND English keywords, e.g. "PR / 피알 / 올려줘") to on-demand
@@ -47,12 +45,16 @@ Adopted from the Alarmy iOS team's Claude Code practice (yozm.wishket.com/magazi
 
 # Screen Design Defaults
 
-When building new UI or reshaping an existing screen:
+When building or reshaping a landing page, marketing site, portfolio or about page:
 
-- Load the `design-taste-frontend` skill (taste-skill v2) as the default design review before
-  composing screens; use its variants where they fit better: `high-end-visual-design` (soft/premium),
-  `minimalist-ui`, `industrial-brutalist-ui`, `redesign-existing-projects` (audit-first for existing
-  UIs), `imagegen-frontend-web`/`-mobile` and `image-to-code` for image-first flows.
+- Load the `design-taste-frontend` skill (taste-skill v2) before composing; use its variants
+  where they fit better: `high-end-visual-design` (soft/premium), `minimalist-ui`,
+  `industrial-brutalist-ui`, `redesign-existing-projects` (audit-first for existing UIs), and,
+  when an image-generation tool is available, `imagegen-frontend-web`/`-mobile` and
+  `image-to-code` for image-first flows.
+- Dashboards, admin panels, data tables, multi-step forms and other product UI are outside that
+  skill's scope (its section 13): load `impeccable` there. Native mobile follows the project's
+  design system.
 - A project's local CLAUDE.md/design-system rules take precedence over these defaults.
 
 # Research & Wiki Workflow
