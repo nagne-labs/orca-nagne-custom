@@ -4,7 +4,10 @@
 // when `workspace.list` and `workspace.open` handle paired hosts everywhere. Navigation always
 // targets this desktop. Explicit terminal stops are handled separately in close.ts.
 import { execFile } from 'node:child_process'
-import { inventory, readLocalTerminals, readPairedActivity, revealOnDesktop, showOnDesktop, type DesktopReveal } from './desktop'
+import {
+  inventory, readLocalTerminals, readPairedActivity, revealChatOnHost, revealOnDesktop, showOnDesktop,
+  type ChatReveal, type DesktopReveal
+} from './desktop'
 import { LOCAL_ENV, type AgentRow, type EnvMeta, type Source, type WorkspaceRow } from './model'
 
 /** Keep the owner's raw id in the worker. The panel and stored pins use the stable CLI selector. */
@@ -47,6 +50,8 @@ type PsAgent = {
   conversationName?: string | null
   displayName?: string | null
   stateStartedAt?: number
+  orcaSessionId?: string
+  structuredHostOwned?: boolean
 }
 
 type PsRow = {
@@ -109,7 +114,11 @@ function agentsOf(row: PsRow, panes: Map<string, Terminal>): AgentRow[] {
       agent: a.agentType ?? null,
       state,
       stateStartedAt: since,
-      task: a.taskTitle?.trim() ? { title: a.taskTitle.trim() } : null
+      task: a.taskTitle?.trim() ? { title: a.taskTitle.trim() } : null,
+      // A headless worker owns no PTY. Keep Orca's flag so a terminal-less row is not read as stale,
+      // and its session so a click can select its chat tab.
+      ...(a.structuredHostOwned === true ? { structuredHostOwned: true } : {}),
+      ...(a.orcaSessionId ? { sessionId: a.orcaSessionId } : {})
     })
   }
   // A newly started turn may have a terminal but no agent record yet. Use no
@@ -275,10 +284,19 @@ type Terminal = {
   title?: string
 }
 
-function preferredTerminal(agents: readonly AgentRow[]) {
-  const agent = agents.find((a) => a.state === 'waiting' || a.state === 'blocked') ??
+function preferredAgent(agents: readonly AgentRow[]) {
+  return agents.find((a) => a.state === 'waiting' || a.state === 'blocked') ??
     agents.find((a) => a.state === 'working') ?? agents[0]
-  return agent?.terminalId
+}
+
+function preferredTerminal(agents: readonly AgentRow[]) {
+  return preferredAgent(agents)?.terminalId
+}
+
+/** The session whose chat a click should show: the most urgent live agent, if it is a structured (headless) one. */
+export function chatSession(agents: readonly AgentRow[]): string | undefined {
+  const agent = preferredAgent(agents)
+  return agent && agent.state !== 'done' && agent.structuredHostOwned === true && agent.sessionId ? agent.sessionId : undefined
 }
 
 /** Orca can retain a pane and handle after stopping its process. Missing fields are ambiguous. */
@@ -333,7 +351,8 @@ export async function resolveTerminal(source: Source, cli: string, run: CliRun, 
   return terminal
 }
 
-export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun = runCli, reveal: DesktopReveal = revealOnDesktop): RemoteSource {
+export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun = runCli, reveal: DesktopReveal = revealOnDesktop,
+  chat: ChatReveal = revealChatOnHost): RemoteSource {
   const readHost = (cli: string, id: string) => inventory(
     run(cli, ['worktree', 'ps', '--environment', id, '--limit', '500']),
     run(cli, ['terminal', 'list', '--environment', id, '--limit', '500'])
@@ -367,6 +386,13 @@ export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun =
     async open(source, override, current) {
       const { env, ws, worktreeId } = source
       if (!worktreeId || ws.hostId !== `runtime:${encodeURIComponent(env)}` || !current()) return false
+      // A headless worker's chat is a tab of its own, not a terminal. Show it when its host still has it.
+      const session = chatSession(source.agents)
+      if (session && await chat(env, session)) {
+        if (!current()) return false
+        return reveal({ executionHostId: ws.hostId, worktreeId, tabId: `agent-session:${session}` })
+      }
+      if (!current()) return false
       const pane = await resolveTerminal(source, override || defaultCli, run, current)
       if (!current() || !pane?.tabId || pane.tabId.length > 128) return false
       const leafId = pane.leafId ?? (pane.paneKey?.startsWith(`${pane.tabId}:`) ? pane.paneKey.slice(pane.tabId.length + 1) : null)
