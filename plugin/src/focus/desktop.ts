@@ -17,7 +17,11 @@ type DesktopClient = {
     limit: number; includeVisualLayouts: false; worktree?: string; includePreview?: false
   }): Promise<{ result: unknown }>
   call(method: 'plugins.open', target: { pluginKey: string; panelId: string }): Promise<unknown>
+  call(method: 'agentSession.reveal', target: { sessionId: string; navigation?: 'caller' }): Promise<{ result?: { ok?: boolean } }>
 }
+
+/** Selects an agent's chat tab on the host that runs it; false when the chat is gone or cannot be shown. */
+export type ChatReveal = (env: string, sessionId: string) => Promise<boolean>
 type ClientModule = {
   RuntimeClient: new (profile: undefined, timeout: number, pairing: null, environment: string | null) => DesktopClient
 }
@@ -110,6 +114,23 @@ function pairedClient(id: string): DesktopClient | null {
     return desktop(3500, id)
   } catch {
     return null
+  }
+}
+
+/**
+ * A structured (headless) agent has no terminal; its chat is the `agent-session:<id>` tab. Orca's
+ * own chat links call `agentSession.reveal`: the host republishes that tab and selects it, and it
+ * refuses when the chat is gone. A paired host selects it for this machine (`caller`) without
+ * moving its own window. Read from Orca 1.4.x's bundle.
+ */
+export const revealChatOnHost: ChatReveal = async (env, sessionId) => {
+  try {
+    const client = env === 'local' ? desktop(5000) : pairedClient(env)
+    if (!client) return false
+    const answer = await client.call('agentSession.reveal', { sessionId, ...(env === 'local' ? {} : { navigation: 'caller' as const }) })
+    return answer.result?.ok === true
+  } catch {
+    return false
   }
 }
 

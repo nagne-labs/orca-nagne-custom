@@ -2,6 +2,13 @@
 
 These notes describe each version at the time it shipped. For current behavior, see the [plugin guide](README.md). Download packaged builds from [GitHub Releases](https://github.com/nagne-labs/orca-nagne-custom/releases).
 
+## 0.9.12
+
+### Headless workers show as working and open their chat
+
+- A worker that Orca runs without a terminal (a structured chat, such as an orchestration worker) now shows as **Working** or **Needs input** on this computer and on paired computers. Before, Focus treated a workspace with no terminal as stopped and hid it. A terminal agent whose terminal was closed still reads as stopped.
+- Opening such a row selects the worker's chat tab instead of the workspace's first terminal. If the chat is gone, Focus falls back to the terminal as before.
+
 ## 0.9.11
 
 ### Korean search and reattaching a running session
