@@ -33,3 +33,4 @@ unity-package-management/
 unity-pipeline/
 urp-postprocessing/
 validate-urp-render-graph-renderer-feature/
+design-taste-frontend-v1/
