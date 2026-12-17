@@ -30,6 +30,10 @@ export type AgentRow = {
   state: 'working' | 'blocked' | 'waiting' | 'done'
   stateStartedAt: number
   task?: { title: string } | null
+  /** The agent's Orca session id. */
+  sessionId?: string | null
+  /** Orca runs this agent as a structured (headless) session: it owns no terminal. Read from `worktree ps`. */
+  structuredHostOwned?: boolean
 }
 
 /** The environment a workspace was read from: this Orca, or a paired Orca server. */
@@ -172,6 +176,8 @@ export function isBotWorkspace(ws: Pick<WorkspaceRow, 'projectId' | 'path'>): bo
   return /[\\/]\.orca[\\/]bots[\\/]/.test(ws.path)
 }
 
+const isLiveAgent = (a: AgentRow): boolean => a.state === 'working' || a.state === 'blocked' || a.state === 'waiting'
+
 /** The workspace's own status, before seen-memory: null means "nothing going on". */
 export function liveStatus(
   ws: WorkspaceRow,
@@ -183,12 +189,14 @@ export function liveStatus(
   // Orca's own `working` / `permission` can outlive the agent: after its terminal is closed, or the
   // agent was left with `exit`, no event clears it. With no live terminal, or an answered agent list
   // without a live agent in it, the state is stale and the workspace is quiet (done if unread).
-  // Structured bot chats report agent activity without owning a shell or PTY.
+  // Structured bot chats and host-owned structured agents (headless workers) report activity
+  // without owning a shell or PTY. Without a terminal, only those host-owned agents count, and the
+  // workspace's own state is still not trusted.
   const noTerminal = !bot && ws.status?.terminalCount === 0
-  const liveAgent = agents.some((a) => a.state === 'working' || a.state === 'blocked' || a.state === 'waiting')
+  const liveAgent = agents.some(isLiveAgent)
   const stale = noTerminal || (agentsKnown && !liveAgent)
   const state = stale && (ws.status?.state === 'working' || ws.status?.state === 'permission') ? undefined : ws.status?.state
-  const rows = noTerminal ? [] : agents
+  const rows = noTerminal ? agents.filter((a) => a.structuredHostOwned === true && isLiveAgent(a)) : agents
   if (state === 'permission' || rows.some((a) => a.state === 'blocked' || a.state === 'waiting')) {
     return 'input'
   }

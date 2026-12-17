@@ -34,10 +34,11 @@ import {
 import { hostname } from 'node:os'
 import { DEFAULT_MASCOTS, mascotByName, parseMascots, type AvatarSource } from './avatar'
 import {
-  localActivityFromPs, resolveCli, resolveTerminal, runCli, selectorOf,
+  chatSession, localActivityFromPs, resolveCli, resolveTerminal, runCli, selectorOf,
   type CliRun, type PairedSource, type RemoteRead, type RemoteSource
 } from './remote'
 import { closeReply, closeTarget, createCloser, type CloseTarget } from './close'
+import type { ChatReveal } from './desktop'
 import '../protocol'
 
 function thisMachine(): string {
@@ -163,6 +164,8 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
   activity?: () => Promise<unknown>
   now?: () => number
   terminalCli?: CliRun
+  /** Selects a headless agent's chat tab on this machine. */
+  chat?: ChatReveal
 } = {}): { dispose(): void } {
   const clock = deps.now ?? Date.now
   const closeTargets = new Map<string, CloseTarget>()
@@ -480,7 +483,9 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     const source = remote.sources.find((s) => s.env === item.env && s.ws.id === item.id)
     if (!source?.worktreeId) return null
     const qualified = `${source.ws.hostId}|${source.worktreeId}`
-    if (listedPaired.has(qualified) && (source.ws.status?.terminalCount || !deps.remote?.open)) return qualified
+    // Orca's own open shows the last tab. A headless worker's chat needs the remote route.
+    const chat = !!deps.remote?.open && chatSession(source.agents) !== undefined
+    if (listedPaired.has(qualified) && !chat && (source.ws.status?.terminalCount || !deps.remote?.open)) return qualified
     return deps.remote?.open ? source : null
   }
 
@@ -520,7 +525,11 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     // On a cold click the panel may still be showing a saved snapshot.
     const source = byId.get(workspaceId) ?? (await localSources()).find((s) => s.ws.id === workspaceId)
     if (!current() || !source) return false
-    if (source.bot || source.ws.kind !== 'worktree' || source.ws.hostId !== 'local') {
+    // A headless worker's chat is its own tab: select it, then show the workspace.
+    const session = source.bot ? undefined : chatSession(source.agents)
+    const chat = session && deps.chat ? await deps.chat(LOCAL_ENV, session) : false
+    if (!current()) return false
+    if (chat || source.bot || source.ws.kind !== 'worktree' || source.ws.hostId !== 'local') {
       return (await orca.host.call('workspace.open', { workspaceId })).opened
     }
     const cli = (await readSettings(orca)).orcaCli || resolveCli()
