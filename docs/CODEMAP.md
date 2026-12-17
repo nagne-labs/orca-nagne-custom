@@ -1,6 +1,6 @@
 # Orca Nagne Custom code map
 
-This map covers Focus 0.9.11, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
+This map covers Focus 0.9.12, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
 
 ## Where to make a change
 
@@ -12,7 +12,7 @@ This map covers Focus 0.9.11, the sidebar presets and the configuration sync too
 | Terminal stop and checkout removal | [close-panel.tsx](../plugin/src/focus/close-panel.tsx) · `reviewClose`, `closeScreen`, `closeNotice`. [close.ts](../plugin/src/focus/close.ts) · `closeTarget`, `checkoutStamp`, `removalIssue`, `createCloser` | [close.test.ts](../plugin/src/focus/close.test.ts), panel and worker tests |
 | Refresh, alerts, status bar and navigation | [worker.ts](../plugin/src/focus/worker.ts) · `activateFocus`, `localSources`, `readRemote`, `refreshHost`, `publish`, `statusBarText`, `updateJumpButtons`, `openRow` | [worker.test.ts](../plugin/src/focus/worker.test.ts) |
 | Workspace identity, CLI responses and tab resolution | [remote.ts](../plugin/src/focus/remote.ts) · `sourcesFromPs`, `localActivityFromPs`, `agentsOf`, `createCliRemote` | [remote.test.ts](../plugin/src/focus/remote.test.ts) |
-| Desktop client and paired workspace navigation | [desktop.ts](../plugin/src/focus/desktop.ts) · `inventory`, `readDesktopActivity`, `readPairedActivity`, `revealOnDesktop`, `missingWorkspaceRoot` | Remote, navigation and removal tests |
+| Desktop client and paired workspace navigation | [desktop.ts](../plugin/src/focus/desktop.ts) · `inventory`, `readDesktopActivity`, `readPairedActivity`, `revealOnDesktop`, `revealChatOnHost`, `missingWorkspaceRoot` | Remote, navigation and removal tests |
 | Bot mascots | [avatar.ts](../plugin/src/focus/avatar.ts) · `createAvatars`, `parseMascots`, [mascots and license](../plugin/assets/mascots/) | [avatar.test.ts](../plugin/src/focus/avatar.test.ts) and manifest defaults |
 | Registration, permissions, commands, settings and version | [Manifest](../plugin/orca-plugin.json), [worker entry point](../plugin/src/worker.ts), [protocol](../plugin/src/protocol.ts) | [Developer commands](../plugin/README.md#develop) |
 
@@ -23,7 +23,7 @@ This map covers Focus 0.9.11, the sidebar presets and the configuration sync too
 3. For each paired computer, the CLI supplies `worktree ps` and `terminal list`. Focus joins records by host and workspace selector, checks the actual workspace ID and disambiguates matching labels with a short path.
 4. The model reconciles live states, completions and acknowledgments. `buildSnapshot` groups rows by host and separates bots. `groupByAge` classifies idle workspaces. The panel and status bar share these results. `updateJumpButtons` maintains up to three command targets even when the display limit is zero.
 5. The panel requests `focus.list`. The worker emits `focus.changed` when the view changes. Search includes collapsed rows and calls `focus.searchQuiet` for matches beyond the initial limit.
-6. A row and its shortcut share `openRow`. Repeated clicks on one row share a request. `resolveTerminal` looks up live tabs. With none, it picks a live PTY whose tab was closed (`detachedPty`); `terminal.reveal` reattaches it. A complete empty result allows Focus to verify the checkout and open a plain shell. Local tabs use `terminal.focus`. Paired tabs use `terminal.reveal` on the current desktop. Folder workspaces and directly available remote workspaces use `workspace.open`. A failed switch preserves the completion.
+6. A row and its shortcut share `openRow`. Repeated clicks on one row share a request. When the most urgent live agent is a headless (structured) chat (`chatSession`), `revealChatOnHost` asks its host to show that chat; then local rows use `workspace.open` and paired rows reveal the `agent-session:<id>` tab. If the host no longer has the chat, the terminal route follows. `resolveTerminal` looks up live tabs. With none, it picks a live PTY whose tab was closed (`detachedPty`); `terminal.reveal` reattaches it. A complete empty result allows Focus to verify the checkout and open a plain shell. Local tabs use `terminal.focus`. Paired tabs use `terminal.reveal` on the current desktop. Folder workspaces and directly available remote workspaces use `workspace.open`. A failed switch preserves the completion.
 
 ### State and lifetime
 

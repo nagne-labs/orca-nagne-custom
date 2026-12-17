@@ -1,9 +1,10 @@
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { psResult } from './fixtures'
+import { HEADLESS_SESSION, headlessPsRow, psResult } from './fixtures'
 import { createCliRemote, remoteId, sourcesFromPs, type CliRun, type RemoteRead, type RemoteSource } from './remote'
 import { activateFocus, statusBarText } from './worker'
 import type { FocusItem } from './model'
+import type { ChatReveal } from './desktop'
 
 /** Only idle rows old enough to fold. */
 const quietOf = (s?: { older: FocusItem[] }) => (s ? [...s.older] : [])
@@ -46,6 +47,7 @@ async function start(options: {
   terminalCli?: CliRun
   now?: () => number
   activity?: () => Promise<unknown>
+  chat?: ChatReveal
   workspaces?: unknown
   projects?: unknown[]
 } = {}) {
@@ -63,7 +65,7 @@ async function start(options: {
   worker = await mountWorker(
     {
       default: (orca: OrcaWorkerApi) => {
-        feature = activateFocus(orca, { remote: options.remote, activity: options.activity, now: options.now, terminalCli: options.terminalCli })
+        feature = activateFocus(orca, { remote: options.remote, activity: options.activity, chat: options.chat, now: options.now, terminalCli: options.terminalCli })
       },
       deactivate: () => feature?.dispose()
     },
@@ -478,6 +480,44 @@ test('concurrent clicks on a closed local checkout open one shell and a later cl
   const scope = ['--environment', 'local', '--worktree', id]
   assert.deepEqual(calls, [['terminal', 'list', ...scope], ['worktree', 'show', ...scope],
     ['terminal', 'create', ...scope], ['terminal', 'list', ...scope]])
+  assert.deepEqual(host.callsOf('workspace.open'), [])
+})
+
+test('a local headless worker shows as working and a click opens its chat, not a terminal', async () => {
+  const id = `identity:${headlessPsRow.identity.key}`
+  for (const shown of [true, false]) {
+    const asked: [string, string][] = []
+    const cli: string[][] = []
+    const host = await start({
+      workspaces: list(row('inactive', false, { id, status: { state: 'inactive', terminalCount: 0, unread: false, lastActivityAt: LAST } })),
+      // Even a project hidden in the sidebar lists its running worker.
+      projects: [{ id: 'p-api', name: 'api', kind: 'git', hostId: 'local', path: '/w', hidden: true }],
+      activity: async () => ({ worktrees: [headlessPsRow] }),
+      chat: async (env, session) => { asked.push([env, session]); return shown },
+      terminalCli: async (_, args) => { cli.push(args); return { terminals: [], totalCount: 0, truncated: true } }
+    })
+    const item = (await fresh()).environments[0]!.active[0]!
+    assert.equal(item.status, 'working')
+    assert.equal(item.summary, 'Fix the login redirect')
+    assert.deepEqual(await worker!.request('focus.open', { id }), { opened: shown })
+    assert.deepEqual(asked, [['local', HEADLESS_SESSION]])
+    // Shown: Orca brings the workspace forward with the chat selected. Gone: the terminal route as before.
+    assert.deepEqual(host.callsOf('workspace.open'), shown ? [{ workspaceId: id }] : [])
+    assert.equal(cli.length, shown ? 0 : 1)
+    await worker!.deactivate()
+    worker = undefined
+  }
+})
+
+test('a paired headless worker goes through the chat route even when Orca lists the workspace itself', async () => {
+  const sources = sourcesFromPs('e-work', { worktrees: [headlessPsRow] })
+  const { remote, opened } = fakeRemote(async () => ({ envs: [workEnv], sources }))
+  const native = row('inactive', false, { hostId: 'runtime:e-work', id: 'runtime:e-work|' + sources[0]!.worktreeId })
+  const host = await start({ remote, workspaces: list(native) })
+  const item = (await fresh()).environments[1]!.active[0]!
+  assert.equal(item.status, 'working')
+  assert.deepEqual(await worker!.request('focus.open', { id: item.id }), { opened: true })
+  assert.deepEqual(opened, [item.id])
   assert.deepEqual(host.callsOf('workspace.open'), [])
 })
 

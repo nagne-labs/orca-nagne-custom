@@ -164,6 +164,55 @@ export const psResult = {
   truncated: false
 }
 
+export const HEADLESS_SESSION = '99999999-9999-4999-8999-999999999999'
+/**
+ * A `worktree ps` row of a worker Orca runs headless (Orca 1.4.x): its agent is a structured chat
+ * owned by the host, so the workspace has no terminal. Shaped like a real row; ids and names made up.
+ */
+export const headlessPsRow = {
+  workspaceKind: 'git',
+  worktreeId: '88888888-8888-4888-8888-888888888888::D:/orca/workspaces/api/fix-login',
+  repoId: '88888888-8888-4888-8888-888888888888',
+  hostId: 'local',
+  identity: { key: 'wt2:local:88888888-8888-4888-8888-888888888888' },
+  repo: 'api',
+  path: 'D:/orca/workspaces/api/fix-login',
+  branch: 'refs/heads/fix-login',
+  isArchived: false,
+  isMainWorktree: false,
+  displayName: 'fix-login',
+  lastActivityAt: 1797510322000,
+  unread: false,
+  liveTerminalCount: 0,
+  hasAttachedPty: false,
+  unverifiableTerminalCount: 0,
+  status: 'working',
+  agents: [
+    {
+      paneKey: `structured-agent-session-${HEADLESS_SESSION}:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa`,
+      address: `orca_session_id:${HEADLESS_SESSION}`,
+      orcaSessionId: HEADLESS_SESSION,
+      parentPaneKey: 'peer:peerconv_000000000000',
+      state: 'working',
+      agentType: 'claude',
+      taskTitle: 'Fix the login redirect',
+      displayName: 'Fix the login redirect',
+      conversationName: 'Fix the login redirect',
+      interrupted: false,
+      mainAgent: { state: 'working', stateStartedAt: 1797510323054 },
+      stateStartedAt: 1797510323054,
+      updatedAt: 1797510639001,
+      children: [],
+      structuredHostOwned: true,
+      subagentObservation: 'live',
+      activity: { listed: true, status: 'working', unread: true, clearable: false, sortAt: 1797510323054, title: 'Fix the login redirect' }
+    }
+  ],
+  sidebarStatus: 'working',
+  terminalVerdict: 'none',
+  address: { environment: 'e0e0e0e0', worktree: 'identity:wt2:local:88888888-8888-4888-8888-888888888888' }
+}
+
 function item(id: string, title: string, status: FocusItem['status'], extra: Partial<FocusItem> = {}): FocusItem {
   const [project = '', name = title] = title.includes(' · ') ? title.split(' · ') : ['', title]
   return { id, env: 'local', title, name, project, status, agent: 'claude', summary: null, jobs: [], since: NOW - 5 * min, bot: false, pinned: false, avatar: null, ...extra }

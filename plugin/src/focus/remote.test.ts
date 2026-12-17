@@ -1,8 +1,8 @@
 import { assert, describe, test } from 'orca/testing'
-import { psResult } from './fixtures'
+import { HEADLESS_SESSION, headlessPsRow, psResult } from './fixtures'
 import { desktopClientPath, type RevealTarget } from './desktop'
 import { liveStatus, summaryOf } from './model'
-import { createCliRemote, localActivityFromPs, PANEL_PLUGIN, remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
+import { chatSession, createCliRemote, localActivityFromPs, PANEL_PLUGIN, remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
 
 describe('reading a paired environment', () => {
   const sources = sourcesFromPs('e-work', psResult)
@@ -254,6 +254,61 @@ describe('paired workspace navigation', () => {
         return result
       }, async () => { throw new Error('unexpected navigation') })
       await assert.rejects(remote.open!(source, '', () => true), /offline|workspace changed/)
+    }
+  })
+})
+
+describe('a headless worker (structured chat, no terminal)', () => {
+  const agent = headlessPsRow.agents[0]!
+  const withAgent = (extra: Record<string, unknown>, row: Record<string, unknown> = {}) =>
+    ({ worktrees: [{ ...headlessPsRow, ...row, agents: [{ ...agent, ...extra }] }] })
+  const paired = (result: unknown) => sourcesFromPs('e-work', result)[0]!
+  const status = (s: ReturnType<typeof paired>) => liveStatus(s.ws, s.agents, s.agentsKnown, s.bot)
+
+  test('shows as working, or needing input, on a paired row and on this machine', () => {
+    assert.equal(status(paired({ worktrees: [headlessPsRow] })), 'working')
+    assert.equal(status(paired(withAgent({ state: 'waiting' }))), 'input')
+    assert.equal(status(paired(withAgent({ state: 'blocked' }, { status: 'permission', sidebarStatus: 'permission' }))), 'input')
+    const local = localActivityFromPs({ worktrees: [headlessPsRow] }).get(`identity:${headlessPsRow.identity.key}`)!
+    assert.equal(local.status.terminalCount, 0)
+    assert.equal(liveStatus({ ...paired({ worktrees: [headlessPsRow] }).ws, status: local.status }, local.agents, local.agentsKnown, false), 'working')
+  })
+
+  test('a terminal agent whose terminal was closed, or a finished chat, stays quiet whatever the row says', () => {
+    const { structuredHostOwned: _owned, ...terminalAgent } = agent
+    assert.equal(status(paired({ worktrees: [{ ...headlessPsRow, agents: [terminalAgent] }] })), null)
+    assert.equal(status(paired(withAgent({ structuredHostOwned: false }))), null)
+    assert.equal(status(paired(withAgent({ state: 'done' }))), null)
+    assert.equal(status(paired({ worktrees: [{ ...headlessPsRow, agents: [] }] })), null)
+  })
+
+  test('a click selects the chat tab of the most urgent headless agent', () => {
+    const source = paired({ worktrees: [headlessPsRow] })
+    assert.equal(chatSession(source.agents), HEADLESS_SESSION)
+    assert.equal(chatSession(paired(withAgent({ state: 'done' })).agents), undefined)
+    // A terminal agent waiting for you comes first.
+    const waiting = { address: 'term_1', state: 'waiting', agentType: 'codex', stateStartedAt: 1 }
+    assert.equal(chatSession(sourcesFromPs('e-work', { worktrees: [{ ...headlessPsRow, liveTerminalCount: 1,
+      agents: [agent, waiting] }] })[0]!.agents), undefined)
+  })
+
+  test('opens the chat on this desktop once its host has it, else falls back to the terminals', async () => {
+    const source = paired({ worktrees: [headlessPsRow] })
+    for (const shown of [true, false]) {
+      const asked: [string, string][] = []
+      const targets: RevealTarget[] = []
+      const cli: string[][] = []
+      const remote = createCliRemote('orca', async (_, args) => {
+        cli.push(args)
+        return { terminals: [{ worktreeId: source.worktreeId, executionHostId: 'local', connected: true, orphaned: false,
+          ptyId: 'pty', incarnationId: 'inc', handle: 'term_1', tabId: 'agent-tab', leafId: 'leaf' }] }
+      }, async (target) => { targets.push(target); return true }, async (env, session) => { asked.push([env, session]); return shown })
+      assert.equal(await remote.open!(source, '', () => true), true)
+      assert.deepEqual(asked, [['e-work', HEADLESS_SESSION]])
+      assert.deepEqual(targets, [shown
+        ? { executionHostId: 'runtime:e-work', worktreeId: source.worktreeId, tabId: `agent-session:${HEADLESS_SESSION}` }
+        : { executionHostId: 'runtime:e-work', worktreeId: source.worktreeId, tabId: 'agent-tab', leafId: 'leaf' }])
+      assert.equal(cli.length, shown ? 0 : 1)
     }
   })
 })

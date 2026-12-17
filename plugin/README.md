@@ -53,7 +53,7 @@ The manifest requests `workspace:read`, `workspace:write`, `agent:read`, `storag
 
 Focus groups workspaces by computer. Each row shows `project · workspace`, a task or tab title when available, and the age of the activity. If two rows have the same name on one computer, a short path distinguishes them. The current workspace has a highlighted background.
 
-- **Open a row.** Focus selects an existing terminal. If a Git workspace has no running terminal, Focus opens a plain shell on the computer that owns the checkout. It leaves prior commands and agents stopped.
+- **Open a row.** A worker that runs as a chat without a terminal opens on its chat tab. Otherwise Focus selects an existing terminal. If a Git workspace has no running terminal, Focus opens a plain shell on the computer that owns the checkout. It leaves prior commands and agents stopped.
 - **Keep a follow-up.** By default a gray dot survives restarts and workspace switches. New work updates that row. Clear it with the follow-up control or the option on the first × screen. Unstar a pinned row first. Closing the last terminal also ends retention.
 - **Star a workspace or bot.** Pinned workspaces stay at the top of their computer's section. Pinned bots stay visible above the collapsed bot list.
 - **Expand Quiet.** Only unpinned idle workspaces with a known last activity at least 72 hours ago qualify. Recent or undated rows, retained follow-ups and unseen results stay visible. Hidden projects' idle rows are omitted. Focus remembers which sections you expand.
@@ -145,8 +145,9 @@ For version-specific behavior, see the [changelog](CHANGELOG.md).
   work around it; it needs a fix in Orca.
 - **Paired navigation depends on Orca's desktop client.** Focus can open a live host-qualified
   workspace from `workspace.list`. Otherwise it reads the paired terminal list on click and calls
-  `terminal.reveal` on the current desktop with the host, worktree and actual tab ids. These internal
-  interfaces can change with Orca updates. Paired folder workspaces use `workspace.open` directly.
+  `terminal.reveal` on the current desktop with the host, worktree and actual tab ids. A headless
+  worker's chat is first published for this computer with `agentSession.reveal`, then revealed as its
+  `agent-session:<id>` tab. These internal interfaces can change with Orca updates. Paired folder workspaces use `workspace.open` directly.
 - **A `Done` mark on a paired server** clears when you open it through Focus, mark it as seen or its
   agent starts again. A failed switch keeps the mark.
 - **A stop is noticed only while Orca runs.** The mark is set when the worker sees a busy

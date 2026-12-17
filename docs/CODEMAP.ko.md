@@ -1,6 +1,6 @@
 # orca-nagne-custom 코드맵
 
-Focus 0.9.11 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
+Focus 0.9.12 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
 
 ## 변경할 곳 찾기
 
@@ -12,7 +12,7 @@ Focus 0.9.11 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한�
 | × 종료·삭제 검토, 두 번의 확인과 삭제 차단 안내 | [close-panel.tsx](../plugin/src/focus/close-panel.tsx) · `reviewClose`, `closeScreen`, `closeNotice`와 [close.ts](../plugin/src/focus/close.ts) · `closeTarget`, `checkoutStamp`, `removalIssue`, `createCloser` | [close.test.ts](../plugin/src/focus/close.test.ts), 패널·워커 통합 테스트 |
 | 로컬·원격 갱신, 알림, 상태 표시줄, 행 전환 | [focus/worker.ts](../plugin/src/focus/worker.ts) · `activateFocus`, `localSources`, `readRemote`, `refreshHost`, `publish`, `updateJumpButtons`, `openRow` | [worker.test.ts](../plugin/src/focus/worker.test.ts) |
 | 작업공간 식별자, CLI 응답, 에이전트 상태, 원격 탭 선택 | [remote.ts](../plugin/src/focus/remote.ts) · `sourcesFromPs`, `localActivityFromPs`, `agentsOf`, `createCliRemote` | [remote.test.ts](../plugin/src/focus/remote.test.ts) |
-| 데스크톱 클라이언트, 현재 창에서 원격 탭 열기 | [desktop.ts](../plugin/src/focus/desktop.ts) · `inventory`, `readDesktopActivity`, `readPairedActivity`, `revealOnDesktop` | 원격 변환 테스트와 작업공간 전환 테스트 |
+| 데스크톱 클라이언트, 현재 창에서 원격 탭 열기 | [desktop.ts](../plugin/src/focus/desktop.ts) · `inventory`, `readDesktopActivity`, `readPairedActivity`, `revealOnDesktop`, `revealChatOnHost` | 원격 변환 테스트와 작업공간 전환 테스트 |
 | 봇 그림과 기본 이름 매핑 | [avatar.ts](../plugin/src/focus/avatar.ts) · `createAvatars`, `parseMascots`, [마스코트와 라이선스](../plugin/assets/mascots/) | [avatar.test.ts](../plugin/src/focus/avatar.test.ts)와 플러그인 설정 기본값 |
 | 패널·명령·설정·권한·버전 | [orca-plugin.json](../plugin/orca-plugin.json), [src/worker.ts](../plugin/src/worker.ts), [protocol.ts](../plugin/src/protocol.ts) | [플러그인 안내](../plugin/README.md), 타입 검사와 유효성 검사 |
 
@@ -24,7 +24,7 @@ Focus 0.9.11 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한�
 4. 모델이 작업 중·입력 대기·완료를 판정하고 확인 기록을 반영합니다. `buildSnapshot`이 기기별 행과 봇을 나누고, `groupByAge`가 비활성 행을 분류합니다. 패널과 상태 표시줄은 같은 결과를 사용합니다.
    `statusBarText`가 합계와 마우스를 올렸을 때 보이는 상태별 개수를 만듭니다. `updateJumpButtons`는 표시 개수(기본 0)와 별도로 명령용 대상을 최대 3개 유지합니다.
 5. 패널이 `focus.list`로 목록을 요청합니다. 워커는 표시 내용이 바뀌면 `focus.changed`를 보냅니다. 검색은 접힌 행까지 읽고, 목록 한도를 넘긴 Quiet 항목만 `focus.searchQuiet`로 추가 조회합니다.
-6. 행과 하단 바로가기는 `openRow`를 공유합니다. 같은 행의 동시 요청은 한 번만 처리합니다. Git 작업공간은 `resolveTerminal`로 실제 탭을 조회합니다. 탭이 없으면 탭이 닫힌 채 실행 중인 PTY(`detachedPty`)를 골라 `terminal.reveal`로 다시 붙입니다. 실행 중인 터미널이 없다는 완전한 응답을 받으면 체크아웃을 검증하고 명령 없이 셸 하나를 엽니다. 로컬은 `terminal.focus`, 원격은 현재 데스크톱에서 `terminal.reveal`을 호출합니다. 폴더와 Orca가 직접 제공하는 활성 원격 작업공간은 `workspace.open`을 씁니다. 전환 실패 시 완료 표시가 유지됩니다.
+6. 행과 하단 바로가기는 `openRow`를 공유합니다. 같은 행의 동시 요청은 한 번만 처리합니다. 가장 급한 에이전트가 터미널 없는 채팅 워커(`chatSession`)면 `revealChatOnHost`로 해당 기기에 그 채팅을 띄우게 한 뒤, 로컬은 `workspace.open`, 원격은 `agent-session:<id>` 탭을 엽니다. 채팅이 없으면 아래 터미널 경로로 넘어갑니다. Git 작업공간은 `resolveTerminal`로 실제 탭을 조회합니다. 탭이 없으면 탭이 닫힌 채 실행 중인 PTY(`detachedPty`)를 골라 `terminal.reveal`로 다시 붙입니다. 실행 중인 터미널이 없다는 완전한 응답을 받으면 체크아웃을 검증하고 명령 없이 셸 하나를 엽니다. 로컬은 `terminal.focus`, 원격은 현재 데스크톱에서 `terminal.reveal`을 호출합니다. 폴더와 Orca가 직접 제공하는 활성 원격 작업공간은 `workspace.open`을 씁니다. 전환 실패 시 완료 표시가 유지됩니다.
 
 삭제를 검토할 때 브랜치와 두 HEAD 값이 모두 비어 있으면 `checkoutStamp`가 같은 저장소의 기본 작업공간을 찾습니다. `desktop.ts`의 `missingWorkspaceRoot`가 해당 기기에서 같은 경로의 파일 상태를 조회해 ENOENT를 확인한 경우에만 이전 등록 경로를 안내합니다. 프로젝트 등록을 자동 해제하지 않습니다.
 
