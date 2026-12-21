@@ -20,6 +20,7 @@ Precedence: this file wins over a project's CLAUDE.md, AGENTS.md, workflows and 
 - Searches spanning several files or an unknown location go to `Explore` (read-only tools); a lookup whose target you already know stays in the main session. Running tests, builds, and lint goes to `runner` (both Haiku, no CLAUDE.md). Take back only conclusions with `path:line`; judge `runner` by the verbatim exit code it reports, not its summary.
 - Exhaustive searches (e.g. every call site before a refactor): take the raw search output too, or check directly in the main session.
 - Any fact from a subagent report used as the basis for a decision: open that file once yourself.
+- Treat objections and warnings from other agents as things to check, not rules; explicit user approvals and guard hooks still hold.
 - Advisor: call it in only two cases — right before committing to a design or approach, and when the same error survives two fix attempts. Never otherwise. Advisor output is advisory — it never replaces a deterministic check or test.
 - When spawning a subagent, set its `effort` to the workload: low for lookups and test runs, high for design. The main session's effort comes from `/effort`, not from this file.
 - Read only the files and symbols the task needs. No exploratory sweeps, no repeated re-checks of the same thing, and don't run a test suite to analyze code: it costs minutes and shows less than reading the code; one scratchpad probe is enough when evidence is needed.
