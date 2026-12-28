@@ -1,8 +1,9 @@
 # Owner-managed Codex keys. sync/check.py merges only these keys into ~/.codex/config.toml;
 # [projects.*], [hooks.state], [tui.*] and anything else stays machine-local.
 # A leading "~/" in writable_roots expands to the home directory of the machine.
-model = "gpt-6.2-sol"
-model_reasoning_effort = "high"
+# "persistent" is offered only by gpt-6.3-astra; change model and effort together.
+model = "gpt-6.3-astra"
+model_reasoning_effort = "persistent"
 plan_mode_reasoning_effort = "high"
 approval_policy = "never"
 sandbox_mode = "workspace-write"

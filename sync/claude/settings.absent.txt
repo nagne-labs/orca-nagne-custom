@@ -1,0 +1,4 @@
+# settings.json keys that must not exist on any machine; check.py --apply removes them.
+# One dotted path per line, or `path = <JSON>` to forbid only that value.
+# Claude Code advisor: deprecated, off for Claude subscriptions from 2027-01-05 UTC.
+advisorModel

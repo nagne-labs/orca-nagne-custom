@@ -1,22 +1,5 @@
 {
   "permissions": {
-    "defaultMode": "bypassPermissions",
-    "allow": [
-      "WebSearch",
-      "Bash(git add:*)",
-      "Bash(git branch:*)",
-      "Bash(git worktree:*)",
-      "Bash(gh api:*)",
-      "Bash(npm install:*)",
-      "Bash(npm root *)",
-      "Bash(npm ls *)",
-      "Bash(npx sharp-cli:*)",
-      "Bash(pip3 show:*)",
-      "Bash(.venv/bin/pip install:*)",
-      "Bash(python3 -m json.tool)",
-      "Skill(artifact-design)",
-      "Skill(artifact-design:*)"
-    ],
     "deny": [
       "Read(~/.ssh/**)",
       "Read(~/.codex/auth.json)",
@@ -56,9 +39,7 @@
       "effortLevel": "medium"
     }
   },
-  "advisorModel": "fable",
   "fastMode": false,
-  "skipDangerousModePermissionPrompt": true,
   "hooks": {
     "PreToolUse": [
       {
@@ -96,6 +77,17 @@
             "type": "command",
             "command": "python3 -I \"$HOME/.claude/hooks/sync_check.py\"",
             "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$HOME/.claude/hooks/keep_global_model.py\" || true",
+            "timeout": 5
           }
         ]
       }
