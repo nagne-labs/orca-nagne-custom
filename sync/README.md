@@ -44,7 +44,9 @@ To change the baseline, edit the files here, commit, then run `--apply` on each 
 
 A new key for every machine goes in `settings.baseline.json`; one for workstations only goes in `settings.workstation.json`.
 
-To change a machine's profile, restore `settings.json` and `config.toml` from their backups, delete `~/.claude/sync-profile`, then apply with the new profile. The merge only adds keys, so it does not remove what the other profile set. The check does not see all of it either: on a server it reports a leftover bypass mode, but not a leftover allow list, and no profile reports an rtk hook that should no longer be there (after a move to `server`, or `--rtk no`). Remove those by hand if you skip the restore.
+To change a machine's profile, first take back the apply that brought in the old one. On a workstation, use [the undo below](#undo-an-apply-on-a-workstation). On a server, restore `settings.json` and delete `~/.claude/sync-profile`. If other applies followed it, skip the restore and remove the leftovers by hand (below). Restore a file only from the backup of the apply you are reverting, the `.bak-sync-YYYYMMDD` with that date. No backup with that date means that apply did not change the file (or created it), so leave the file alone: an older backup can be weeks old, and restoring it drops real config. Then apply with the new profile.
+
+The merge only adds keys, so without the restore it does not remove what the other profile set. The check does not see all of it either: on a server it reports a leftover bypass mode, but not a leftover allow list, and no profile reports an rtk hook that should no longer be there (after a move to `server`, or `--rtk no`). Remove those by hand if you skip the restore.
 
 ## Keys that must be absent
 
@@ -119,6 +121,8 @@ grep -c bypassPermissions ~/.claude/settings.json          # must print 0
 
 Then start one new Claude session and check that `cat .env` is denied and `ls` runs. A later `git pull` in this checkout changes the code the hooks run, so read the diff first.
 
+The undo below is only for a machine that had no hooks before its first apply. Never run it on a workstation: `settings.json` there registered the guard before the apply too, so moving `hooks/` away blocks every Bash call, and `agents/` holds files the sync does not own. Use [the workstation undo](#undo-an-apply-on-a-workstation) there.
+
 To undo the first apply, in this order. Restoring `settings.json` first unregisters the guard; removing the guard's file first would block every Bash call. The steps are joined with `&&`, so a wrong date stops the block before anything moves. Set `d` to the date in the `.bak-sync-*` names of the first apply, and diff `settings.json` against its backup first, because later changes to it are lost. The files moved in the last step had no earlier version on the server.
 
 ```sh
@@ -130,6 +134,40 @@ mv ~/.claude/hooks ~/.claude/agents ~/.claude/RTK.md ~/.claude/sync-source ~/.cl
 ```
 
 Then start a new session.
+
+### Undo an apply on a workstation
+
+For macOS and for Git Bash on Windows. Set `d` to the date of the apply to undo, as in its `.bak-sync-*` names. Only the latest apply can be undone; the backups of a day hold the state before that day's first apply. Changes made to these files since then are lost, so diff `settings.json` and `config.toml` against their backups first. Close running Claude and Codex sessions, then paste this into a terminal:
+
+```sh
+d=YYYYMMDD
+newest=$(find -L "$HOME/.claude" "$HOME/.codex" -maxdepth 2 -name '*.bak-sync-????????' 2>/dev/null | sed 's/.*-//' | sort | tail -n 1)
+if [ "$d" = "$newest" ] && [ -f "$HOME/.claude/settings.json.bak-sync-$d" ]; then
+  ok=yes
+  for f in .claude/settings.json .claude/CLAUDE.md .claude/RTK.md \
+    .claude/agents/Explore.md .claude/agents/runner.md \
+    .claude/hooks/agent_guard.py .claude/hooks/context_budget.py \
+    .claude/hooks/keep_global_model.py .claude/hooks/sync_check.py \
+    .codex/AGENTS.md .codex/config.toml; do
+    if [ -f "$HOME/$f.bak-sync-$d" ]; then
+      cp -p "$HOME/$f.bak-sync-$d" "$HOME/$f" && echo "restored $f" || ok=no
+    fi
+  done
+  if [ $ok = yes ]; then rm -f "$HOME/.claude/sync-profile"; else echo "not finished: fix the error above and run it again"; fi
+else
+  echo "nothing changed: settings.json has no backup dated $d, or that is not the newest backup date (${newest:-none})"
+fi
+```
+
+It restores only files the sync installs, each from its backup of that date, and removes the stored profile once every copy worked. It changes nothing when `settings.json` has no backup of that date, or when any synced file has a newer backup: that date then belongs to an older apply, and its backups would drop config added since. If the date is the newest one and that apply only left `settings.json` as it was, copy the files that do have a backup of that date back by hand and delete `~/.claude/sync-profile`.
+
+What it does not do:
+
+- A file without a backup of that date is left alone. Either that apply did not change it, or it created it. Created files stay, and an unregistered hook file does nothing.
+- Hook files are never removed, so no hook in `settings.json` loses its file.
+- Skills that the apply archived stay in `~/.claude/skills-archive/unity/`, and `~/.claude/sync-source` keeps its value.
+
+After the undo, `sync_check.py`, if the restored `settings.json` registers it, prints "no profile stored" at every session start until the next `--apply --profile workstation`.
 
 ## What the baseline sets
 

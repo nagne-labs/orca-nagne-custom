@@ -11,6 +11,7 @@ import ast
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -558,6 +559,102 @@ class ServerProfileTest(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn('permissions.defaultMode: missing (want "bypassPermissions")', out)
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "runs the README's shell block")
+class WorkstationUndoTest(unittest.TestCase):
+    """Runs the README's workstation undo after a real apply. The start state is typed by hand:
+    an older sync with registered owner hooks, one of the owner's own agents, and three special files.
+    runner.md is already current, so the apply makes no backup of it, but a stale one lies beside it.
+    An older apply left a full set of backups, settings.json included. The home path has a space.
+    context_budget.py is neither there nor registered, so the apply creates it."""
+
+    STALE = "20000101"
+
+    def setUp(self) -> None:
+        self.home = Path(tempfile.mkdtemp(prefix="a home "))
+        self.addCleanup(shutil.rmtree, self.home)
+        guard = {"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]}
+        start = [{"hooks": [ORCA_HOOK]}, {"hooks": [{"type": "command", "command": PIN}]},
+                 {"hooks": [{"type": "command", "command": SYNC_HOOK}]}]
+        settings = {"model": "fable", "advisorModel": "fable", "theme": "light", "permissions": {"allow": ["Bash(ls:*)"]},
+                    "hooks": {"PreToolUse": [guard], "SessionStart": start}}
+        runner = (SYNC / "claude" / "agents" / "runner.md").read_text(encoding="utf-8")
+        for name, text in {
+            ".claude/settings.json": json.dumps(settings),
+            f".claude/settings.json.bak-sync-{self.STALE}": '{"model": "stale"}',
+            ".claude/CLAUDE.md": "old rules\n",
+            f".claude/CLAUDE.md.bak-sync-{self.STALE}": "stale rules\n",
+            ".claude/RTK.md": "old rtk\n",
+            ".claude/agents/Explore.md": "old Explore\n",
+            ".claude/agents/runner.md": runner,
+            f".claude/agents/runner.md.bak-sync-{self.STALE}": "stale runner\n",
+            ".claude/agents/my-own.md": "not from the sync\n",
+            ".claude/hooks/agent_guard.py": "# old guard\n",
+            ".claude/hooks/keep_global_model.py": "# old pin\n",
+            ".claude/hooks/sync_check.py": "# old sync check\n",
+            ".codex/AGENTS.md": "old codex rules\n",
+            ".codex/config.toml": 'model = "gpt-6.2-sol"\npersonality = "pragmatic"\n',
+            f".codex/config.toml.bak-sync-{self.STALE}": 'model = "stale"\n',
+        }.items():
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text(text, encoding="utf-8")
+
+    def undo(self, date: str) -> None:
+        readme = (SYNC / "README.md").read_text(encoding="utf-8")
+        section = readme.split("\n### Undo an apply on a workstation\n", 1)[1].split("\n#", 1)[0]
+        block = section.split("```sh\n", 1)[1].split("```", 1)[0]
+        self.assertIn("d=YYYYMMDD\n", block)
+        for _, kind, target in check.files(False):  # a file added to the sync must join the undo
+            self.assertIn(f" .{kind}/{target}", block)
+        subprocess.run(["bash", "-c", block.replace("d=YYYYMMDD\n", f"d={date}\n")],
+                       env={**os.environ, "HOME": str(self.home)}, capture_output=True, timeout=30)
+
+    def assert_registered_hooks_exist(self) -> None:
+        settings = (self.home / ".claude" / "settings.json").read_text(encoding="utf-8")
+        names = set(re.findall(r"\$HOME/\.claude/hooks/(\w+\.py)", settings))
+        self.assertIn("agent_guard.py", names)
+        for name in names:
+            self.assertTrue((self.home / ".claude" / "hooks" / name).is_file(), name)
+
+    def test_readme_undo_restores_exactly_one_apply(self) -> None:
+        before = tree(self.home)
+        with redirect_stdout(io.StringIO()):
+            code = check.main(["--claude-home", str(self.home / ".claude"), "--codex-home", str(self.home / ".codex"),
+                               "--rtk", "no", "--apply", "--profile", "workstation"])
+        self.assertEqual(code, 0)
+        applied = tree(self.home)
+        (backup,) = {p.name for p in (self.home / ".claude").glob("settings.json.bak-sync-*")} - {
+            f"settings.json.bak-sync-{self.STALE}"}
+        date = backup.rpartition("-")[2]
+
+        # A date no file has, the older apply's, none, and the placeholder left as it is.
+        for wrong in ("20000102", self.STALE, "", "YYYYMMDD"):
+            self.undo(wrong)
+            self.assertEqual(tree(self.home), applied, wrong)
+
+        # A later apply that changed only config.toml: its date has no settings.json backup, and
+        # the date before it is no longer the latest.
+        later = self.home / ".codex" / "config.toml.bak-sync-99991231"
+        later.write_text("later\n", encoding="utf-8")
+        for wrong in ("99991231", date):
+            self.undo(wrong)
+            self.assertEqual(tree(self.home), {**applied, ".codex/" + later.name: b"later\n"}, wrong)
+        later.unlink()
+
+        if os.geteuid() != 0:  # a copy that fails must not count as undone
+            unreadable = self.home / ".claude" / f"CLAUDE.md.bak-sync-{date}"
+            unreadable.chmod(0)
+            self.undo(date)
+            unreadable.chmod(0o600)
+            self.assertTrue((self.home / ".claude" / "sync-profile").is_file())
+            self.assert_registered_hooks_exist()
+
+        self.undo(date)
+        after = {name: data for name, data in tree(self.home).items() if not name.endswith(f".bak-sync-{date}")}
+        created = {name: applied[name] for name in (".claude/hooks/context_budget.py", ".claude/sync-source")}
+        self.assertEqual(after, {**before, **created})
+        self.assert_registered_hooks_exist()
 
 
 class HookTest(unittest.TestCase):
