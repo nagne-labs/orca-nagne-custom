@@ -137,28 +137,29 @@ Then start a new session.
 
 ### Undo an apply on a workstation
 
-For macOS and for Git Bash on Windows. Set `d` to the date of the apply to undo, as in its `.bak-sync-*` names. Undo the latest apply only; the backups of a day hold the state before that day's first apply. Changes made to these files since then are lost, so diff `settings.json` and `config.toml` against their backups first. Close running Claude and Codex sessions, then paste this into a terminal:
+For macOS and for Git Bash on Windows. Set `d` to the date of the apply to undo, as in its `.bak-sync-*` names. Only the latest apply can be undone; the backups of a day hold the state before that day's first apply. Changes made to these files since then are lost, so diff `settings.json` and `config.toml` against their backups first. Close running Claude and Codex sessions, then paste this into a terminal:
 
 ```sh
 d=YYYYMMDD
-if [ -f ~/.claude/settings.json.bak-sync-$d ]; then
+newest=$(find -L "$HOME/.claude" "$HOME/.codex" -maxdepth 2 -name '*.bak-sync-????????' 2>/dev/null | sed 's/.*-//' | sort | tail -n 1)
+if [ "$d" = "$newest" ] && [ -f "$HOME/.claude/settings.json.bak-sync-$d" ]; then
   ok=yes
   for f in .claude/settings.json .claude/CLAUDE.md .claude/RTK.md \
     .claude/agents/Explore.md .claude/agents/runner.md \
     .claude/hooks/agent_guard.py .claude/hooks/context_budget.py \
     .claude/hooks/keep_global_model.py .claude/hooks/sync_check.py \
     .codex/AGENTS.md .codex/config.toml; do
-    if [ -f ~/$f.bak-sync-$d ]; then
-      cp -p ~/$f.bak-sync-$d ~/$f && echo "restored $f" || ok=no
+    if [ -f "$HOME/$f.bak-sync-$d" ]; then
+      cp -p "$HOME/$f.bak-sync-$d" "$HOME/$f" && echo "restored $f" || ok=no
     fi
   done
-  if [ $ok = yes ]; then rm -f ~/.claude/sync-profile; else echo "not finished: fix the error above and run it again"; fi
+  if [ $ok = yes ]; then rm -f "$HOME/.claude/sync-profile"; else echo "not finished: fix the error above and run it again"; fi
 else
-  echo "no settings.json backup dated $d: nothing changed"
+  echo "nothing changed: settings.json has no backup dated $d, or that is not the newest backup date (${newest:-none})"
 fi
 ```
 
-It restores only files the sync installs, each from its backup of that date, and removes the stored profile once every copy worked. When no `settings.json` backup has that date, it changes nothing. If the date is right and that apply only left `settings.json` as it was, copy the files that do have a backup of that date back by hand and delete `~/.claude/sync-profile`.
+It restores only files the sync installs, each from its backup of that date, and removes the stored profile once every copy worked. It changes nothing when `settings.json` has no backup of that date, or when any synced file has a newer backup: that date then belongs to an older apply, and its backups would drop config added since. If the date is the newest one and that apply only left `settings.json` as it was, copy the files that do have a backup of that date back by hand and delete `~/.claude/sync-profile`.
 
 What it does not do:
 

@@ -566,12 +566,13 @@ class WorkstationUndoTest(unittest.TestCase):
     """Runs the README's workstation undo after a real apply. The start state is typed by hand:
     an older sync with registered owner hooks, one of the owner's own agents, and three special files.
     runner.md is already current, so the apply makes no backup of it, but a stale one lies beside it.
+    An older apply left a full set of backups, settings.json included. The home path has a space.
     context_budget.py is neither there nor registered, so the apply creates it."""
 
     STALE = "20000101"
 
     def setUp(self) -> None:
-        self.home = Path(tempfile.mkdtemp())
+        self.home = Path(tempfile.mkdtemp(prefix="a home "))
         self.addCleanup(shutil.rmtree, self.home)
         guard = {"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]}
         start = [{"hooks": [ORCA_HOOK]}, {"hooks": [{"type": "command", "command": PIN}]},
@@ -581,7 +582,9 @@ class WorkstationUndoTest(unittest.TestCase):
         runner = (SYNC / "claude" / "agents" / "runner.md").read_text(encoding="utf-8")
         for name, text in {
             ".claude/settings.json": json.dumps(settings),
+            f".claude/settings.json.bak-sync-{self.STALE}": '{"model": "stale"}',
             ".claude/CLAUDE.md": "old rules\n",
+            f".claude/CLAUDE.md.bak-sync-{self.STALE}": "stale rules\n",
             ".claude/RTK.md": "old rtk\n",
             ".claude/agents/Explore.md": "old Explore\n",
             ".claude/agents/runner.md": runner,
@@ -592,6 +595,7 @@ class WorkstationUndoTest(unittest.TestCase):
             ".claude/hooks/sync_check.py": "# old sync check\n",
             ".codex/AGENTS.md": "old codex rules\n",
             ".codex/config.toml": 'model = "gpt-6.2-sol"\npersonality = "pragmatic"\n',
+            f".codex/config.toml.bak-sync-{self.STALE}": 'model = "stale"\n',
         }.items():
             (self.home / name).parent.mkdir(parents=True, exist_ok=True)
             (self.home / name).write_text(text, encoding="utf-8")
@@ -620,13 +624,23 @@ class WorkstationUndoTest(unittest.TestCase):
                                "--rtk", "no", "--apply", "--profile", "workstation"])
         self.assertEqual(code, 0)
         applied = tree(self.home)
-        (backup,) = (self.home / ".claude").glob("settings.json.bak-sync-*")
-        date = backup.name.rpartition("-")[2]
+        (backup,) = {p.name for p in (self.home / ".claude").glob("settings.json.bak-sync-*")} - {
+            f"settings.json.bak-sync-{self.STALE}"}
+        date = backup.rpartition("-")[2]
 
-        # A date no file has, one only another file has, and the placeholder left as it is.
-        for wrong in ("20000102", self.STALE, "YYYYMMDD"):
+        # A date no file has, the older apply's, none, and the placeholder left as it is.
+        for wrong in ("20000102", self.STALE, "", "YYYYMMDD"):
             self.undo(wrong)
             self.assertEqual(tree(self.home), applied, wrong)
+
+        # A later apply that changed only config.toml: its date has no settings.json backup, and
+        # the date before it is no longer the latest.
+        later = self.home / ".codex" / "config.toml.bak-sync-99991231"
+        later.write_text("later\n", encoding="utf-8")
+        for wrong in ("99991231", date):
+            self.undo(wrong)
+            self.assertEqual(tree(self.home), {**applied, ".codex/" + later.name: b"later\n"}, wrong)
+        later.unlink()
 
         if os.geteuid() != 0:  # a copy that fails must not count as undone
             unreadable = self.home / ".claude" / f"CLAUDE.md.bak-sync-{date}"
