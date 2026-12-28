@@ -58,17 +58,20 @@ def main() -> int:
     try:
         with open(os.path.join(CLAUDE, "sync-source"), encoding="utf-8") as f:
             repo = f.read().strip()
+        if not os.path.isabs(repo):  # damaged: a relative path would read the current project's files
+            return 0
         base = _load(os.path.join(repo, "sync", "claude", "settings.baseline.json"))
         data = _load(SETTINGS)
         changes = restore(base, data)
         if not changes:
             return 0
-        fd, tmp = tempfile.mkstemp(dir=CLAUDE, prefix=".settings.", suffix=".tmp")
+        target = os.path.realpath(SETTINGS)  # keep a symlink into a dotfiles repo
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".settings.", suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.write("\n")
-        shutil.copymode(SETTINGS, tmp)
-        os.replace(tmp, SETTINGS)
+        shutil.copymode(target, tmp)
+        os.replace(tmp, target)
     except (OSError, ValueError, TypeError, AttributeError):
         if tmp and os.path.exists(tmp):
             os.unlink(tmp)

@@ -340,6 +340,12 @@ def _homes(args) -> dict[str, Path]:
     }
 
 
+def _command() -> str:
+    """This script as a command to paste; Git Bash drops unquoted backslashes."""
+
+    return f'python3 "{(SYNC / "check.py").as_posix()}"'
+
+
 def resolve_profile(claude_home: Path, flag: str | None) -> str:
     path = claude_home / "sync-profile"
     try:
@@ -348,7 +354,7 @@ def resolve_profile(claude_home: Path, flag: str | None) -> str:
         stored = None
     names = "|".join(PROFILES)
     if stored is None and flag is None:
-        raise Refused(f"no profile stored for this machine; run python3 {SYNC / 'check.py'} --apply --profile <{names}>")
+        raise Refused(f"no profile stored for this machine; add {' or '.join(PROFILES)} to: {_command()} --apply --profile")
     if stored is not None and stored not in PROFILES:
         raise Refused(f"{path} holds {stored!r}; expected {names}")
     if stored and flag and stored != flag:
@@ -418,14 +424,15 @@ def apply(homes: dict[str, Path], profile: str, rtk: bool) -> None:
     settings_text = config_text = None
     try:
         local = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
-    except ValueError as e:
-        raise Refused(f"{settings} is not valid JSON ({e}); fix it first, nothing was written")
-    if not isinstance(local, dict):
-        raise Refused(f"{settings} is not a JSON object; fix it first, nothing was written")
-    if diff_keys(base, local) or absent_keys(profile, local):
-        merged = merge_keys(base, local)
-        merged = remove_keys(absent_keys(profile, merged), merged)
-        settings_text = json.dumps(merged, indent=2, ensure_ascii=False) + "\n"
+        if not isinstance(local, dict):
+            raise ValueError("not a JSON object")
+        if diff_keys(base, local) or absent_keys(profile, local):
+            merged = merge_keys(base, local)
+            merged = remove_keys(absent_keys(profile, merged), merged)
+            settings_text = json.dumps(merged, indent=2, ensure_ascii=False) + "\n"
+            settings_text.encode("utf-8")  # a lone surrogate would fail in the middle of the writes
+    except (OSError, ValueError, TypeError, AttributeError) as e:  # unreadable, invalid, or a hooks shape we cannot edit
+        raise Refused(f"{settings} cannot be merged ({e}); fix it first, nothing was written")
     if tbase is not None:
         try:
             text = config.read_text(encoding="utf-8") if config.exists() else ""
@@ -437,9 +444,11 @@ def apply(homes: dict[str, Path], profile: str, rtk: bool) -> None:
                         value = have + [v for v in value if v not in have]
                     if have != value:
                         text = toml_upsert(text, table, key, value)
-                tomllib.loads(text)
+                # toml_upsert works on lines, so a `key =` line inside a multi-line string fools it.
+                if tomllib.loads(text) != merge_keys(tbase, tlocal):
+                    raise ValueError("editing it by line would not give the baseline values")
                 config_text = text
-        except (ValueError, TypeError, AttributeError) as e:  # invalid, or a shape toml_upsert cannot edit
+        except (OSError, ValueError, TypeError, AttributeError) as e:  # unreadable, invalid, or a shape toml_upsert cannot edit
             raise Refused(f"{config} cannot be merged ({e}); fix it first, nothing was written")
 
     # Profile first, so an interrupted run is re-checked with the right one. Hook files
@@ -459,7 +468,7 @@ def apply(homes: dict[str, Path], profile: str, rtk: bool) -> None:
     for path, text in ((settings, settings_text), (config, config_text)):
         if text is not None:
             _backup(path)
-            _atomic_write(path, text)
+            _atomic_write(Path(os.path.realpath(path)), text)  # keep a symlink into a dotfiles repo
     _atomic_write(homes["claude"] / "sync-source", str(REPO) + "\n")
 
 
@@ -490,7 +499,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.quiet:
         n = sum(1 for p in problems if not p.startswith("    "))
-        print(f"[sync-check] {n} owner config item(s) differ from {SYNC}; run python3 {SYNC / 'check.py'} for details.")
+        print(f"[sync-check] {n} owner config item(s) differ from {SYNC}; run {_command()} for details.")
     else:
         print("\n".join(problems))
     return 1

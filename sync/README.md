@@ -26,7 +26,7 @@ Never synced: `~/.claude.json`, `.credentials*`, `~/.codex/auth.json`, `projects
 python3 sync/check.py --apply --profile workstation   # first apply on a machine (or: server)
 python3 sync/check.py                                 # list drift, exit 1 when anything differs
 python3 sync/check.py --apply                         # back up, merge, re-check (exit 0 when in sync)
-python3 -I sync/test_check.py                         # tests
+python3 -I sync/test_check.py                         # tests; need Python 3.11+ (python3.11 -I ... where python3 is older)
 ```
 
 `--apply` saves `<file>.bak-sync-YYYYMMDD` before it overwrites anything (a second `--apply` on the same day keeps that day's first backup) and records this checkout in `~/.claude/sync-source`. The `sync_check.py` SessionStart hook then runs `check.py --quiet` from that checkout and prints one warning line when the machine drifts, has no stored profile, or the check itself fails. It never blocks a session. Run `--apply` from a stable checkout (not a disposable worktree) so the pointer stays valid.
@@ -44,7 +44,7 @@ To change the baseline, edit the files here, commit, then run `--apply` on each 
 
 A new key for every machine goes in `settings.baseline.json`; one for workstations only goes in `settings.workstation.json`.
 
-To change a machine's profile, restore `settings.json` and `config.toml` from their backups, delete `~/.claude/sync-profile`, then apply with the new profile. The merge only adds keys, so it does not remove what the other profile set.
+To change a machine's profile, restore `settings.json` and `config.toml` from their backups, delete `~/.claude/sync-profile`, then apply with the new profile. The merge only adds keys, so it does not remove what the other profile set. The check does not see all of it either: on a server it reports a leftover bypass mode, but not a leftover allow list, and no profile reports an rtk hook that should no longer be there (after a move to `server`, or `--rtk no`). Remove those by hand if you skip the restore.
 
 ## Keys that must be absent
 
@@ -119,13 +119,13 @@ grep -c bypassPermissions ~/.claude/settings.json          # must print 0
 
 Then start one new Claude session and check that `cat .env` is denied and `ls` runs. A later `git pull` in this checkout changes the code the hooks run, so read the diff first.
 
-To undo the first apply, in this order. Restoring `settings.json` first unregisters the guard; removing the guard's file first would block every Bash call.
+To undo the first apply, in this order. Restoring `settings.json` first unregisters the guard; removing the guard's file first would block every Bash call. The steps are joined with `&&`, so a wrong date stops the block before anything moves. Set `d` to the date in the `.bak-sync-*` names of the first apply, and diff `settings.json` against its backup first, because later changes to it are lost. The files moved in the last step had no earlier version on the server.
 
 ```sh
-d=YYYYMMDD    # date in the .bak-sync-* names of the first apply
-cp -p ~/.claude/settings.json.bak-sync-$d ~/.claude/settings.json   # diff first: later changes are lost
-cp -p ~/.claude/CLAUDE.md.bak-sync-$d ~/.claude/CLAUDE.md
-mkdir ~/.claude/sync-undone-$d                                       # these had no earlier version there
+d=YYYYMMDD
+cp -p ~/.claude/settings.json.bak-sync-$d ~/.claude/settings.json &&
+cp -p ~/.claude/CLAUDE.md.bak-sync-$d ~/.claude/CLAUDE.md &&
+mkdir ~/.claude/sync-undone-$d &&
 mv ~/.claude/hooks ~/.claude/agents ~/.claude/RTK.md ~/.claude/sync-source ~/.claude/sync-profile ~/.codex/AGENTS.md ~/.claude/sync-undone-$d/
 ```
 
