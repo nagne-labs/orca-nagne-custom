@@ -4,12 +4,34 @@
 - For handoffs and resumed work, carry forward the scoped goal, relevant files or symbols, baseline revision, existing evidence, and next check. Refer to earlier reports by path or link and consult them as needed.
 - When evaluating a significant change to the agent workflow, compare 2–3 representative tasks before and after in fresh sessions with the same revision, model, reasoning effort, prompts, and tools where possible. Judge correctness and missed requirements first. Then compare time, tool calls, and token usage where available.
 
+- Use `astra-*` and `gpt-6-3-astra-cases` skills only when the user explicitly names the skill. A reference from another skill does not count. Keep the current role, permission and verification rules.
 - Batch implementation changes before verification. For UI work, run the relevant tests, build, and screen check once each as one verification phase.
 - Use one verification owner and share results; do not duplicate checks across agents.
 - After a failure or follow-up change, rerun only affected checks. Do not repeat full verification for every small edit; prefer existing verification tools over creating new ones.
 - For documentation-only changes, review the diff or written text; skip tests, builds, and screenshots.
 - Keep progress reports short and focused on important findings, problems, and completion. Do not repeat the same waiting or verification status.
 - Preserve repository-required checks for shared runtime changes, commits, and deployments.
+
+## Resource use and verification
+
+- Before large renders, captures or builds, check available disk space and estimate output size from a small sample when needed. Avoid unnecessary copies. Before finishing, check for leftover files created by this task and report significant ones with paths and measured sizes. Do not automatically delete files or caches. Get explicit user approval before removing them.
+- Check existing workloads before starting heavy jobs. Limit concurrency to fit CPU, RAM, GPU memory and thermal headroom. Run heavy jobs sequentially when capacity is uncertain.
+- Track temporary processes you start, including servers, browsers, emulators and renderers. When their step ends, stop them and verify they exited. Preserve pre-existing or shared processes and anything the user wants left running.
+- Verify claims about paths, file state, test outcomes and metrics against actual files, command output or runtime evidence. State what remains unverified.
+- Once required checks pass and comparable results clearly support a decision, act on it. Run further optional checks only if they could change the decision or resolve a concrete risk.
+
+## Intent, simplicity and evidence
+
+Apply these preferences equally to bot-relayed requests and direct terminal sessions. Match the effort to the task.
+
+- Identify the outcome, who needs it and what would prove success. Give recent explicit corrections priority over older assumptions. Use relevant original project messages when available and needed. Never assume another session's history is available or search unrelated conversations. If the goal and the requested method conflict, explain the tradeoff and respect explicit constraints.
+- Trace the cause before adding a workaround. Consider reuse, removal and a simpler direct design. Keep each fact in one authoritative place. Reduce branches, duplicated state and unnecessary dependencies where evidence supports it. Preserve required behavior, safeguards and user changes. Stay within scope and follow project rules for refactoring.
+- Validate untrusted input at the boundary. Repeat a check only when the data, authority or timing can invalidate it. Preserve authorization, concurrency, privacy and safety checks. Tie new guards to a reachable failure or a documented contract.
+- Keep failures distinguishable from valid empty results. Preserve user data and propagate or surface errors safely. If an operation may already have taken effect, check its status or use an idempotent retry. Never silently change the destination or configuration to make it succeed.
+- Prove a small end-to-end path before scaling. For rewrites, capture expected behavior first and separate intended behavior changes. Check realistic inputs and failure cases, inspect actual outputs and measure before claiming improvement. Distinguish verified results from assumptions and missing evidence.
+- Make the main decision or action obvious in interfaces and documents. Lead with the result in the user's language, keep secondary detail accessible and group necessary questions. Continue independent work.
+
+For an explicit project-wide rethink or simplification review (e.g. “전체 단순화 검토”, “V2 재설계”), first summarize the goal, rank the most consequential assumptions and gaps, compare distinct options including a minimal change, and recommend a plan with a measurable baseline and checks. Use up to five key issues and five options when useful. A review alone does not authorize a rewrite. Routine requests stay focused.
 
 ## Sol / Luna / Astra delegation policy
 

@@ -1,20 +1,29 @@
 #!/usr/bin/env python3
 """Check (and with --apply, merge) the owner's global Claude Code and Codex config
-against the baseline in this folder. Standard library only; Python 3.11+.
+against the baseline in this folder. Standard library only; Python 3.11+ (on an older
+python3, such as the 3.9 of a Linux server, it re-runs itself under a newer python3.N).
 
-  python3 sync/check.py            # report drift, exit 1 when anything differs
-  python3 sync/check.py --quiet    # one warning line on drift (SessionStart hook)
-  python3 sync/check.py --apply    # copy files, merge baseline keys, then re-check
+  python3 sync/check.py                      # report drift, exit 1 when anything differs
+  python3 sync/check.py --quiet              # one warning line on drift (SessionStart hook)
+  python3 sync/check.py --apply              # copy files, merge baseline keys, then re-check
+  python3 sync/check.py --apply --profile P  # first apply on a machine: also store its profile
 
+Exit codes: 0 in sync, 1 drift, 2 refused (one ``[sync-check]`` line says why; nothing written).
+
+A profile (``PROFILES``) says what a kind of machine gets: ``workstation`` or ``server``.
+--apply stores it in ``~/.claude/sync-profile``; it is never guessed.
 Skills listed in ``claude/skills-archived.txt`` must not be in ``~/.claude/skills/``;
 --apply moves them to ``~/.claude/skills-archive/unity/`` (never deletes).
 Whole files (CLAUDE.md, RTK.md, hooks/*.py, agents, codex/AGENTS.md) must match by
-SHA-256 after CRLF->LF normalisation. ``claude/settings.baseline.json`` and
-``codex/config.baseline.toml`` are key-level baselines: dicts compare recursively,
-scalars must be equal, lists must contain every baseline item (local extras are kept),
-and each baseline hook must exist under its event with the same matcher and fields.
-``claude/settings.rtk.json`` (the rtk PreToolUse hook) joins the settings baseline only
-on machines where rtk is installed (``--rtk auto``, the default; ``yes``/``no`` force it).
+SHA-256 after CRLF->LF normalisation. ``claude/settings.baseline.json`` (every machine),
+``claude/settings.workstation.json`` and ``codex/config.baseline.toml`` (workstations) are
+key-level baselines: dicts compare recursively, scalars must be equal, lists must contain
+every baseline item (local extras are kept), and each baseline hook must exist under its
+event with the same matcher and fields.
+Keys listed in ``claude/settings.absent*.txt`` must not be in settings.json; --apply removes them.
+On workstations with rtk installed (``--rtk auto``, the default; ``yes``/``no`` force it)
+``claude/settings.rtk.json`` (the rtk PreToolUse hook) joins the settings baseline and
+``claude/RTK.md`` is installed; every other machine gets ``claude/RTK.no-rtk.md`` as RTK.md.
 --apply never replaces settings.json or config.toml wholesale: Orca's hooks, absolute
 paths and every key outside the baseline are preserved. Files it overwrites get a
 ``.bak-sync-YYYYMMDD`` copy first. It never reads credential files.
@@ -32,20 +41,55 @@ import re
 import shutil
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
+
+if sys.version_info < (3, 11):  # no tomllib; everything above and this block must run on 3.9
+    if __name__ != "__main__":
+        raise ImportError("sync/check.py needs Python 3.11+")
+    # Not on Windows: os.execv there detaches from the caller and loses the exit code.
+    _newer = [shutil.which(f"python3.{minor}") for minor in range(11, 30)] if os.name == "posix" else []
+    for _exe in filter(None, _newer):
+        os.execv(_exe, [_exe, "-I", os.path.abspath(__file__), *sys.argv[1:]])
+    print(f"[sync-check] check.py needs Python 3.11+; found only {sys.version.split()[0]}")
+    sys.exit(2)
+
+import tomllib
 
 SYNC = Path(__file__).resolve().parent
 REPO = SYNC.parent
 
-# (path under sync/, home kind, path under that home)
-FILES = [
-    ("claude/CLAUDE.md", "claude", "CLAUDE.md"),
-    ("claude/RTK.md", "claude", "RTK.md"),
-    ("claude/agents/Explore.md", "claude", "agents/Explore.md"),
-    ("claude/agents/runner.md", "claude", "agents/runner.md"),
-    ("codex/AGENTS.md", "codex", "AGENTS.md"),
-] + [(f"claude/hooks/{p.name}", "claude", f"hooks/{p.name}") for p in sorted((SYNC / "claude" / "hooks").glob("*.py"))]
+# What each kind of machine gets. "settings" files are merged in order; "codex" None
+# means config.toml is neither read nor written; "rtk" False never installs the rtk hook.
+PROFILES = {
+    "workstation": {
+        "settings": ("settings.baseline.json", "settings.workstation.json"),
+        "codex": "config.baseline.toml",
+        "absent": ("settings.absent.txt",),
+        "rtk": True,
+    },
+    "server": {
+        "settings": ("settings.baseline.json",),
+        "codex": None,
+        "absent": ("settings.absent.txt", "settings.absent.server.txt"),
+        "rtk": False,
+    },
+}
+
+
+class Refused(Exception):
+    """Nothing was written; the message says what to do."""
+
+
+def files(rtk: bool) -> list[tuple[str, str, str]]:
+    """(path under sync/, home kind, path under that home)"""
+
+    return [
+        ("claude/CLAUDE.md", "claude", "CLAUDE.md"),
+        ("claude/RTK.md" if rtk else "claude/RTK.no-rtk.md", "claude", "RTK.md"),
+        ("claude/agents/Explore.md", "claude", "agents/Explore.md"),
+        ("claude/agents/runner.md", "claude", "agents/runner.md"),
+        ("codex/AGENTS.md", "codex", "AGENTS.md"),
+    ] + [(f"claude/hooks/{p.name}", "claude", f"hooks/{p.name}") for p in sorted((SYNC / "claude" / "hooks").glob("*.py"))]
 
 
 def _norm(data: bytes) -> bytes:
@@ -71,7 +115,8 @@ def _expand(value):
     return value
 
 
-RTK_BINARIES = ("/opt/homebrew/bin/rtk", "/usr/local/bin/rtk", "~/.cargo/bin/rtk", "~/.local/bin/rtk")
+RTK_BINARIES = ("/opt/homebrew/bin/rtk", "/usr/local/bin/rtk", "~/.cargo/bin/rtk", "~/.local/bin/rtk",
+                "~/.cargo/bin/rtk.exe", "~/.local/bin/rtk.exe")
 
 
 def rtk_installed() -> bool:
@@ -83,12 +128,53 @@ def rtk_installed() -> bool:
     return any(Path(_expand(p)).is_file() for p in RTK_BINARIES)
 
 
-def settings_baseline(rtk: bool) -> dict:
-    base = json.loads((SYNC / "claude" / "settings.baseline.json").read_text(encoding="utf-8"))
-    if rtk:
-        extra = json.loads((SYNC / "claude" / "settings.rtk.json").read_text(encoding="utf-8"))
-        base = merge_keys(extra, base)
+def settings_baseline(profile: str, rtk: bool) -> dict:
+    base: dict = {}
+    for name in PROFILES[profile]["settings"] + (("settings.rtk.json",) if rtk else ()):
+        base = merge_keys(json.loads((SYNC / "claude" / name).read_text(encoding="utf-8")), base)
     return base
+
+
+def codex_baseline(profile: str) -> dict | None:
+    name = PROFILES[profile]["codex"]
+    return _expand(tomllib.loads((SYNC / "codex" / name).read_text(encoding="utf-8"))) if name else None
+
+
+# ---------- keys that must be absent ----------
+
+def _lines(name: str) -> list[str]:
+    text = (SYNC / "claude" / name).read_text(encoding="utf-8")
+    return [n.strip() for n in text.splitlines() if n.strip() and not n.startswith("#")]
+
+
+def absent_keys(profile: str, local) -> list[str]:
+    """Dotted paths present in ``local`` that this profile forbids. A line is ``path``
+    (any value) or ``path = <JSON>`` (only that value)."""
+
+    found = []
+    for name in PROFILES[profile]["absent"]:
+        for line in _lines(name):
+            path, _, value = (part.strip() for part in line.partition("="))
+            node = local
+            for key in path.split("."):
+                if not isinstance(node, dict) or key not in node:
+                    break
+                node = node[key]
+            else:
+                if not value or node == json.loads(value):
+                    found.append(path)
+    return found
+
+
+def remove_keys(paths: list[str], data: dict) -> dict:
+    data = json.loads(json.dumps(data))
+    for path in paths:
+        *parents, last = path.split(".")
+        node = data
+        for key in parents:
+            node = node[key]
+        del node[last]
+    return data
 
 
 # ---------- key-level comparison ----------
@@ -254,19 +340,28 @@ def _homes(args) -> dict[str, Path]:
     }
 
 
-ARCHIVED = SYNC / "claude" / "skills-archived.txt"
+def resolve_profile(claude_home: Path, flag: str | None) -> str:
+    path = claude_home / "sync-profile"
+    try:
+        stored = path.read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        stored = None
+    names = "|".join(PROFILES)
+    if stored is None and flag is None:
+        raise Refused(f"no profile stored for this machine; run python3 {SYNC / 'check.py'} --apply --profile <{names}>")
+    if stored is not None and stored not in PROFILES:
+        raise Refused(f"{path} holds {stored!r}; expected {names}")
+    if stored and flag and stored != flag:
+        raise Refused(f"this machine is stored as {stored!r} in {path}, not {flag!r}; see 'Profiles' in sync/README.md")
+    return stored or flag
 
 
-def _archived_names() -> list[str]:
-    return [n.strip() for n in ARCHIVED.read_text(encoding="utf-8").splitlines() if n.strip() and not n.startswith("#")]
-
-
-def check(homes: dict[str, Path], verbose: bool, rtk: bool = False) -> list[str]:
+def check(homes: dict[str, Path], verbose: bool, profile: str, rtk: bool) -> list[str]:
     problems: list[str] = []
-    for name in _archived_names():
+    for name in _lines("skills-archived.txt"):
         if (homes["claude"] / "skills" / name).exists():
             problems.append(f"skill {homes['claude'] / 'skills' / name}: should be archived in skills-archive/unity/")
-    for rel, kind, target in FILES:
+    for rel, kind, target in files(rtk):
         src, dst = SYNC / rel, homes[kind] / target
         if _sha(src) != _sha(dst):
             problems.append(f"file {dst}: differs from sync/{rel}" if dst.exists() else f"file {dst}: missing")
@@ -276,15 +371,18 @@ def check(homes: dict[str, Path], verbose: bool, rtk: bool = False) -> list[str]
                 diff = list(difflib.unified_diff(a, b, str(dst), f"sync/{rel}", lineterm="", n=1))
                 problems.extend("    " + d for d in diff[:40])
     settings = homes["claude"] / "settings.json"
-    base = settings_baseline(rtk)
+    base = settings_baseline(profile, rtk)
     try:
         local = json.loads(settings.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         problems.append(f"{settings}: unreadable ({e.__class__.__name__})")
     else:
         problems.extend(f"{settings}: {d}" for d in diff_keys(base, local))
+        problems.extend(f"{settings}: {path}: must be absent" for path in absent_keys(profile, local))
+    tbase = codex_baseline(profile)
+    if tbase is None:
+        return problems
     config = homes["codex"] / "config.toml"
-    tbase = _expand(tomllib.loads((SYNC / "codex" / "config.baseline.toml").read_text(encoding="utf-8")))
     try:
         tlocal = tomllib.loads(config.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -312,43 +410,57 @@ def _atomic_write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def apply(homes: dict[str, Path], rtk: bool = False) -> None:
+def apply(homes: dict[str, Path], profile: str, rtk: bool) -> None:
+    # Work out every key-level change first: a broken local file must stop the run before any write.
+    settings = homes["claude"] / "settings.json"
+    config = homes["codex"] / "config.toml"
+    base, tbase = settings_baseline(profile, rtk), codex_baseline(profile)
+    settings_text = config_text = None
+    try:
+        local = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
+    except ValueError as e:
+        raise Refused(f"{settings} is not valid JSON ({e}); fix it first, nothing was written")
+    if not isinstance(local, dict):
+        raise Refused(f"{settings} is not a JSON object; fix it first, nothing was written")
+    if diff_keys(base, local) or absent_keys(profile, local):
+        merged = merge_keys(base, local)
+        merged = remove_keys(absent_keys(profile, merged), merged)
+        settings_text = json.dumps(merged, indent=2, ensure_ascii=False) + "\n"
+    if tbase is not None:
+        try:
+            text = config.read_text(encoding="utf-8") if config.exists() else ""
+            tlocal = tomllib.loads(text)
+            if diff_keys(tbase, tlocal):
+                for table, key, value in _flatten(tbase):
+                    have = (tlocal.get(table, {}) if table else tlocal).get(key)
+                    if isinstance(value, list) and isinstance(have, list):
+                        value = have + [v for v in value if v not in have]
+                    if have != value:
+                        text = toml_upsert(text, table, key, value)
+                tomllib.loads(text)
+                config_text = text
+        except (ValueError, TypeError, AttributeError) as e:  # invalid, or a shape toml_upsert cannot edit
+            raise Refused(f"{config} cannot be merged ({e}); fix it first, nothing was written")
+
+    # Profile first, so an interrupted run is re-checked with the right one. Hook files
+    # before settings.json, because a registered agent_guard.py that is missing blocks Bash.
+    _atomic_write(homes["claude"] / "sync-profile", profile + "\n")
     archive = homes["claude"] / "skills-archive" / "unity"
-    for name in _archived_names():
+    for name in _lines("skills-archived.txt"):
         src = homes["claude"] / "skills" / name
         if src.exists() and not (archive / name).exists():
             archive.mkdir(parents=True, exist_ok=True)
             shutil.move(str(src), str(archive / name))
-    for rel, kind, target in FILES:
+    for rel, kind, target in files(rtk):
         src, dst = SYNC / rel, homes[kind] / target
         if _sha(src) != _sha(dst):
             _backup(dst)
             _atomic_write(dst, _norm(src.read_bytes()).decode("utf-8"))
-    settings = homes["claude"] / "settings.json"
-    base = settings_baseline(rtk)
-    local = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
-    if diff_keys(base, local):
-        merged = merge_keys(base, local)
-        text = json.dumps(merged, indent=2, ensure_ascii=False) + "\n"
-        json.loads(text)
-        _backup(settings)
-        _atomic_write(settings, text)
-    config = homes["codex"] / "config.toml"
-    tbase = _expand(tomllib.loads((SYNC / "codex" / "config.baseline.toml").read_text(encoding="utf-8")))
-    text = config.read_text(encoding="utf-8") if config.exists() else ""
-    tlocal = tomllib.loads(text)
-    if diff_keys(tbase, tlocal):
-        for table, key, value in _flatten(tbase):
-            have = (tlocal.get(table, {}) if table else tlocal).get(key)
-            if isinstance(value, list) and isinstance(have, list):
-                value = have + [v for v in value if v not in have]
-            if have != value:
-                text = toml_upsert(text, table, key, value)
-        tomllib.loads(text)  # refuse to write invalid TOML
-        _backup(config)
-        _atomic_write(config, text)
-    pointer = homes["claude"] / "sync-source"
-    _atomic_write(pointer, str(REPO) + "\n")
+    for path, text in ((settings, settings_text), (config, config_text)):
+        if text is not None:
+            _backup(path)
+            _atomic_write(path, text)
+    _atomic_write(homes["claude"] / "sync-source", str(REPO) + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -359,12 +471,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--codex-home")
     ap.add_argument("--rtk", choices=("auto", "yes", "no"), default="auto",
                     help="require the rtk hook: auto = only when rtk is installed")
+    ap.add_argument("--profile", choices=tuple(PROFILES),
+                    help="kind of machine; needed until --apply has stored it in ~/.claude/sync-profile")
     args = ap.parse_args(argv)
     homes = _homes(args)
-    rtk = rtk_installed() if args.rtk == "auto" else args.rtk == "yes"
-    if args.apply:
-        apply(homes, rtk)
-    problems = check(homes, verbose=not args.quiet, rtk=rtk)
+    try:
+        profile = resolve_profile(homes["claude"], args.profile)
+        rtk = PROFILES[profile]["rtk"] and (rtk_installed() if args.rtk == "auto" else args.rtk == "yes")
+        if args.apply:
+            apply(homes, profile, rtk)
+    except Refused as e:
+        print(f"[sync-check] {e}")
+        return 2
+    problems = check(homes, verbose=not args.quiet, profile=profile, rtk=rtk)
     if not problems:
         if not args.quiet:
             print("sync check: ok")

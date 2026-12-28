@@ -27,11 +27,16 @@ def main() -> int:
         print(f"[sync-check] {script} not found; re-run check.py --apply from the current checkout.")
         return 0
     try:
-        out = subprocess.run([sys.executable, "-I", script, "--quiet"], capture_output=True, text=True, timeout=10)
-    except Exception:
+        out = subprocess.run([sys.executable, "-I", script, "--quiet"], capture_output=True, timeout=10,
+                             encoding="utf-8", errors="replace")
+    except Exception as e:
+        print(f"[sync-check] could not run {script}: {e.__class__.__name__}")
         return 0
     if out.stdout.strip():
         print(out.stdout.strip())
+    elif out.returncode:
+        reason = (out.stderr.strip().splitlines() or ["no output"])[-1]
+        print(f"[sync-check] {script} failed (exit {out.returncode}): {reason}")
     return 0
 
 

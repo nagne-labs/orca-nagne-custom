@@ -7,9 +7,12 @@ that always passes makes these tests fail.
 
 from __future__ import annotations
 
+import ast
 import io
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -23,8 +26,8 @@ import check  # noqa: E402
 
 ORCA_HOOK = {"type": "command", "command": "if [ -n \"${HOME-}\" ]; then /Users/someone/.orca/agent-hooks/claude-hook.sh; fi"}
 
-CODEX_LOCAL = """model = "gpt-6.2-sol"
-model_reasoning_effort = "high"
+CODEX_LOCAL = """model = "gpt-6.3-astra"
+model_reasoning_effort = "persistent"
 personality = "pragmatic"
 plan_mode_reasoning_effort = "high"
 approval_policy = "never"
@@ -61,14 +64,15 @@ class SyncCheckTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.claude = self.tmp / "claude"
         self.codex = self.tmp / "codex"
-        for rel, kind, target in check.FILES:
+        for rel, kind, target in check.files(False):
             dst = (self.claude if kind == "claude" else self.codex) / target
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(SYNC / rel, dst)
         base = json.loads((SYNC / "claude" / "settings.baseline.json").read_text(encoding="utf-8"))
+        workstation = json.loads((SYNC / "claude" / "settings.workstation.json").read_text(encoding="utf-8"))
         settings = {
             "permissions": {
-                "allow": base["permissions"]["allow"] + ["Read(//Users/someone/**)"],
+                "allow": workstation["permissions"]["allow"] + ["Read(//Users/someone/**)"],
                 "deny": base["permissions"]["deny"],
                 "defaultMode": "bypassPermissions",
                 "additionalDirectories": ["/tmp"],
@@ -80,17 +84,18 @@ class SyncCheckTest(unittest.TestCase):
                     {"matcher": "*", "hooks": [ORCA_HOOK]},
                 ],
                 "SessionStart": base["hooks"]["SessionStart"] + [{"hooks": [ORCA_HOOK]}],
+                "UserPromptSubmit": base["hooks"]["UserPromptSubmit"] + [{"hooks": [ORCA_HOOK]}],
                 "Stop": [{"hooks": [ORCA_HOOK]}],
             },
             "statusLine": {"type": "command", "command": "python3 ~/.claude/statusline.py"},
             "effortLevel": base["effortLevel"],
             "modelSettings": base["modelSettings"],
-            "advisorModel": base["advisorModel"],
             "fastMode": False,
             "skipDangerousModePermissionPrompt": True,
             "theme": "light",
         }
         self.write_settings(settings)
+        (self.claude / "sync-profile").write_text("workstation\n")
         (self.codex / "config.toml").write_text(CODEX_LOCAL.replace("{roots}", ", ".join(toml_literal(r) for r in HOME_ROOTS)))
 
     def tearDown(self) -> None:
@@ -249,6 +254,379 @@ class SyncCheckTest(unittest.TestCase):
             self.assertTrue(check.rtk_installed())
         finally:
             check.shutil.which, check.RTK_BINARIES = orig_which, orig_paths
+
+    def test_absent_key_is_drift_and_apply_removes_only_it(self) -> None:
+        s = self.settings()
+        s["advisorModel"] = "fable"
+        self.write_settings(s)
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("advisorModel: must be absent", out)
+        self.assertNotIn("fable", out)
+        self.assertIn("[sync-check] 1 owner config item(s) differ", self.run_check("--quiet")[1])
+        self.assertEqual(self.run_check("--apply"), (0, "sync check: ok\n"))
+        after = self.settings()
+        self.assertNotIn("advisorModel", after)
+        self.assertEqual(after["theme"], "light")
+        self.assertEqual(after["statusLine"], {"type": "command", "command": "python3 ~/.claude/statusline.py"})
+        for event in ("SessionStart", "UserPromptSubmit", "Stop"):
+            self.assertIn({"hooks": [ORCA_HOOK]}, after["hooks"][event])
+        (backup,) = self.claude.glob("settings.json.bak-sync-*")
+        self.assertEqual(json.loads(backup.read_text())["advisorModel"], "fable")
+
+        after["advisorModel"] = None
+        self.write_settings(after)
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("advisorModel: must be absent", out)
+
+    def test_absent_list_never_contradicts_the_same_profile(self) -> None:
+        for profile in ("workstation", "server"):
+            for rtk in (False, True):
+                self.assertEqual(check.absent_keys(profile, check.settings_baseline(profile, rtk)), [], profile)
+        # The matcher does fire: the server list hits what the workstation profile sets.
+        self.assertEqual(
+            check.absent_keys("server", check.settings_baseline("workstation", False)),
+            ["permissions.defaultMode", "skipDangerousModePermissionPrompt"],
+        )
+
+    def test_broken_local_file_stops_apply_before_any_write(self) -> None:
+        (self.claude / "RTK.md").write_text("old\n")  # would be rewritten by an apply that got that far
+        good_settings = (self.claude / "settings.json").read_bytes()
+        good_config = (self.codex / "config.toml").read_bytes()
+        cases = [
+            ("settings.json", b"{bad"),
+            ("settings.json", b"[]\n"),
+            ("config.toml", b"model = \n"),
+            ("config.toml", b"features = {multi_agent = false}\n"),  # valid, but the table cannot be appended
+            ("config.toml", b"features = 1\n"),
+            ("config.toml", b'model = "\xff"\n'),
+        ]
+        for name, content in cases:
+            with self.subTest(name=name, content=content):
+                (self.claude / "settings.json").write_bytes(good_settings)
+                (self.codex / "config.toml").write_bytes(good_config)
+                ((self.claude if name == "settings.json" else self.codex) / name).write_bytes(content)
+                before = tree(self.tmp)
+                code, out = self.run_check("--apply")
+                self.assertEqual(code, 2)
+                self.assertIn(name, out)
+                self.assertIn("nothing was written", out)
+                self.assertEqual(tree(self.tmp), before)
+
+    def test_rtk_text_follows_the_rtk_choice(self) -> None:
+        rtk_md = self.claude / "RTK.md"
+        self.assertEqual(self.run_check("--rtk", "yes", "--apply")[0], 0)
+        self.assertIn("rtk proxy <cmd>", rtk_md.read_text(encoding="utf-8"))
+        code, out = self.run_check("--rtk", "no")
+        self.assertEqual(code, 1)
+        self.assertIn("RTK.md: differs", out)
+        self.assertEqual(self.run_check("--rtk", "no", "--apply")[0], 0)
+        self.assertIn("not rewritten", rtk_md.read_text(encoding="utf-8"))
+        code, out = self.run_check("--rtk", "yes")
+        self.assertEqual(code, 1)
+        self.assertIn("RTK.md: differs", out)
+
+    def test_profile_is_never_guessed(self) -> None:
+        (self.claude / "sync-profile").unlink()
+        (self.claude / "RTK.md").write_text("old\n")
+        before = tree(self.tmp)
+        for extra in ((), ("--quiet",), ("--apply",)):
+            code, out = self.run_check(*extra)
+            self.assertEqual(code, 2, extra)
+            self.assertIn("--apply --profile", out)
+            self.assertEqual(len(out.splitlines()), 1)
+        self.run_check("--profile", "workstation")
+        self.assertEqual(tree(self.tmp), before)  # a check never stores the profile
+        self.assertEqual(self.run_check("--apply", "--profile", "workstation")[0], 0)
+        self.assertEqual((self.claude / "sync-profile").read_bytes(), b"workstation\n")
+        self.assertEqual(self.run_check(), (0, "sync check: ok\n"))
+
+    def test_profile_conflict_and_unknown_value_are_refused(self) -> None:
+        for stored, flags in (("workstation\n", ("--profile", "server")), ("laptop\n", ()), ("", ()),
+                              ("laptop\n", ("--profile", "server"))):
+            with self.subTest(stored=stored, flags=flags):
+                (self.claude / "sync-profile").write_text(stored)
+                before = tree(self.tmp)
+                for extra in ((), ("--quiet",), ("--apply",)):
+                    code, out = self.run_check(*flags, *extra)
+                    self.assertEqual(code, 2)
+                    self.assertTrue(out.startswith("[sync-check] "), out)
+                self.assertEqual(tree(self.tmp), before)
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def commands(settings: dict, event: str) -> list[str]:
+    return [h["command"] for g in settings["hooks"].get(event, []) for h in g["hooks"]]
+
+
+GUARD = 'python3 -I "$HOME/.claude/hooks/agent_guard.py"'
+PIN = 'python3 -I "$HOME/.claude/hooks/keep_global_model.py"'
+BUDGET = 'python3 -I "$HOME/.claude/hooks/context_budget.py"'
+SYNC_HOOK = 'python3 -I "$HOME/.claude/hooks/sync_check.py"'
+
+
+class ServerProfileTest(unittest.TestCase):
+    """The start state is what the Linux server had before its first apply, typed by hand."""
+
+    SETTINGS = (
+        '{"model":"opus","enabledPlugins":{},"feedbackDrafts":"off","modelSettings":{"claude-opus-5-5":'
+        '{"effortLevel":"medium"},"claude-fable-5-2":{"effortLevel":"high"},"claude-opus-5-6":'
+        '{"effortLevel":"medium"}},"theme":"dark-daltonized"}'
+    )
+    CONFIG = b'model = "gpt-6.3-astra"\nmodel_reasoning_effort = "medium"\nservice_tier = "default"\n'
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.claude, self.codex = self.tmp / "claude", self.tmp / "codex"
+        self.claude.mkdir()
+        self.codex.mkdir()
+        (self.claude / "settings.json").write_text(self.SETTINGS)
+        (self.codex / "config.toml").write_bytes(self.CONFIG)
+
+    def run_check(self, *extra: str) -> tuple[int, str]:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = check.main(["--claude-home", str(self.claude), "--codex-home", str(self.codex), *extra])
+        return code, buf.getvalue()
+
+    def settings(self) -> dict:
+        return json.loads((self.claude / "settings.json").read_text(encoding="utf-8"))
+
+    def test_apply_gives_guards_without_workstation_permissions(self) -> None:
+        self.assertEqual(self.run_check("--apply", "--profile", "server", "--rtk", "yes")[0], 0)
+        s = self.settings()
+        self.assertEqual(s["permissions"], {"deny": [
+            "Read(~/.ssh/**)",
+            "Read(~/.codex/auth.json)",
+            "Read(~/.claude/.credentials*)",
+            "Read(**/.env)",
+            "Read(**/.env.*)",
+            "Edit(**/.env)",
+            "Edit(**/.env.*)",
+            "Bash(git push *--force*)",
+            "Bash(git push -f*)",
+            "Bash(git push * -f)",
+            "Bash(git push * -f *)",
+            "Bash(git push * +*)",
+            "Bash(git reset *--hard*)",
+        ]})
+        self.assertNotIn("skipDangerousModePermissionPrompt", s)
+        self.assertEqual(s["hooks"]["PreToolUse"], [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD, "onFailure": "block"}]}])
+        self.assertEqual(commands(s, "SessionStart"), [PIN, BUDGET, SYNC_HOOK])
+        self.assertEqual(commands(s, "UserPromptSubmit"), [PIN + " || true"])
+        self.assertNotIn("rtk hook claude", json.dumps(s))
+        self.assertIs(s["fastMode"], False)
+        self.assertEqual(s["effortLevel"], "medium")
+        self.assertEqual(s["modelSettings"]["claude-opus-5-6"]["effortLevel"], "medium")
+        self.assertEqual((s["theme"], s["feedbackDrafts"], s["enabledPlugins"]), ("dark-daltonized", "off", {}))
+        for name in ("agent_guard", "context_budget", "keep_global_model", "sync_check"):
+            self.assertTrue((self.claude / "hooks" / f"{name}.py").is_file(), name)
+        self.assertTrue((self.claude / "CLAUDE.md").is_file())
+        self.assertTrue((self.claude / "agents" / "runner.md").is_file())
+        self.assertIn("not rewritten", (self.claude / "RTK.md").read_text(encoding="utf-8"))
+        self.assertTrue((self.codex / "AGENTS.md").is_file())
+        self.assertEqual((self.codex / "config.toml").read_bytes(), self.CONFIG)
+        self.assertEqual((self.claude / "sync-profile").read_bytes(), b"server\n")
+        self.assertEqual(self.run_check(), (0, "sync check: ok\n"))
+
+    def test_config_toml_is_not_created(self) -> None:
+        (self.codex / "config.toml").unlink()
+        self.assertEqual(self.run_check("--apply", "--profile", "server")[0], 0)
+        self.assertFalse((self.codex / "config.toml").exists())
+
+    def test_bypass_mode_is_drift_and_a_stricter_mode_is_not(self) -> None:
+        self.assertEqual(self.run_check("--apply", "--profile", "server")[0], 0)
+        s = self.settings()
+        s["permissions"]["defaultMode"] = "bypassPermissions"
+        s["skipDangerousModePermissionPrompt"] = True
+        (self.claude / "settings.json").write_text(json.dumps(s))
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("permissions.defaultMode: must be absent", out)
+        self.assertIn("skipDangerousModePermissionPrompt: must be absent", out)
+        self.assertEqual(self.run_check("--apply")[0], 0)
+        s = self.settings()
+        self.assertEqual(list(s["permissions"]), ["deny"])
+        self.assertNotIn("skipDangerousModePermissionPrompt", s)
+
+        s["permissions"]["defaultMode"] = "plan"
+        (self.claude / "settings.json").write_text(json.dumps(s))
+        self.assertEqual(self.run_check(), (0, "sync check: ok\n"))
+        self.assertEqual(self.run_check("--apply")[0], 0)
+        self.assertEqual(self.settings()["permissions"]["defaultMode"], "plan")
+
+    def test_stored_profile_selects_the_baseline(self) -> None:
+        self.assertEqual(self.run_check("--apply", "--profile", "server")[0], 0)
+        (self.claude / "sync-profile").write_text("workstation\n")
+        code, out = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn('permissions.defaultMode: missing (want "bypassPermissions")', out)
+
+
+class HookTest(unittest.TestCase):
+    """Runs the shipped hooks as Claude Code does, in a temp home that points at a
+    hand-written checkout. The baseline there uses "low", a level the real one never sets."""
+
+    LOCAL = {
+        "model": "opus",
+        "note": "\ud55c\uae00",
+        "modelSettings": {
+            "claude-opus-5-6": {"effortLevel": "high", "autoCompactWindow": "auto"},
+            "claude-other": {"effortLevel": "xhigh"},
+        },
+    }
+
+    def setUp(self) -> None:
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.claude = self.home / ".claude"
+        self.claude.mkdir()
+        self.repo = self.home / "checkout"
+        (self.repo / "sync" / "claude").mkdir(parents=True)
+        self.baseline = self.repo / "sync" / "claude" / "settings.baseline.json"
+        self.pointer = self.claude / "sync-source"
+        self.local = self.claude / "settings.json"
+        self.reset()
+
+    def reset(self) -> None:
+        self.baseline.write_text('{"model": "opus", "modelSettings": {"claude-opus-5-6": {"effortLevel": "low"},'
+                                 ' "claude-new": {"effortLevel": "low"}}}')
+        self.pointer.write_text(f"{self.repo}\n", encoding="utf-8")
+        self.local.write_text(json.dumps(self.LOCAL, ensure_ascii=False), encoding="utf-8")
+
+    def run_hook(self, name: str) -> tuple[int, str, str]:
+        env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home)}
+        r = subprocess.run([sys.executable, "-I", str(SYNC / "claude" / "hooks" / name)],
+                           env=env, input="{}", capture_output=True, encoding="utf-8", timeout=30)
+        return r.returncode, r.stdout, r.stderr
+
+    def test_pin_restores_the_checkout_baseline(self) -> None:
+        code, out, err = self.run_hook("keep_global_model.py")
+        self.assertEqual((code, err), (0, ""))
+        message = json.loads(out)
+        self.assertEqual(list(message), ["systemMessage"])
+        self.assertIn("'high' -> 'low'", message["systemMessage"])
+        self.assertEqual(json.loads(self.local.read_text(encoding="utf-8")), {
+            "model": "opus",
+            "note": "\ud55c\uae00",
+            "modelSettings": {
+                "claude-opus-5-6": {"effortLevel": "low", "autoCompactWindow": "auto"},
+                "claude-other": {"effortLevel": "xhigh"},
+                "claude-new": {"effortLevel": "low"},
+            },
+        })
+        before = (self.local.read_bytes(), self.local.stat().st_mtime_ns)
+        self.assertEqual(self.run_hook("keep_global_model.py"), (0, "", ""))
+        self.assertEqual((self.local.read_bytes(), self.local.stat().st_mtime_ns), before)
+
+    def test_pin_restores_model_and_top_level_effort(self) -> None:
+        self.baseline.write_text('{"model": "opus", "effortLevel": "low"}')
+        self.local.write_text('{"model": "fable", "effortLevel": "high", "theme": "light"}')
+        self.assertEqual(self.run_hook("keep_global_model.py")[0], 0)
+        self.assertEqual(json.loads(self.local.read_text()), {"model": "opus", "effortLevel": "low", "theme": "light"})
+
+    def test_pin_failures_are_silent_and_write_nothing(self) -> None:
+        def missing_checkout():
+            self.pointer.write_text(str(self.home / "gone") + "\n")
+
+        cases = {
+            "missing pointer": self.pointer.unlink,
+            "missing checkout": missing_checkout,
+            "missing baseline": self.baseline.unlink,
+            "invalid baseline": lambda: self.baseline.write_text("{"),
+            "baseline is a list": lambda: self.baseline.write_text("[]"),
+            "missing settings": self.local.unlink,
+            "invalid settings": lambda: self.local.write_text("{"),
+            "settings not UTF-8": lambda: self.local.write_bytes(b'{"model": "\xff"}'),
+            "settings is a list": lambda: self.local.write_text("[]"),
+            "modelSettings is a string": lambda: self.local.write_text('{"modelSettings": "x"}'),
+            "modelSettings is null": lambda: self.local.write_text('{"modelSettings": null}'),
+            "model entry is a string": lambda: self.local.write_text('{"modelSettings": {"claude-opus-5-6": "x"}}'),
+        }
+        if os.name == "posix" and os.geteuid() != 0:
+            cases["unwritable directory"] = lambda: self.claude.chmod(0o500)
+        for name, break_it in cases.items():
+            with self.subTest(name):
+                self.reset()
+                break_it()
+                before = tree(self.home)
+                try:
+                    self.assertEqual(self.run_hook("keep_global_model.py"), (0, "", ""))
+                    self.assertEqual(tree(self.home), before)  # same bytes, no .tmp left
+                finally:
+                    self.claude.chmod(0o700)
+
+    def test_pin_is_registered_on_both_events(self) -> None:
+        shipped = json.loads((SYNC / "claude" / "settings.baseline.json").read_text(encoding="utf-8"))
+        # The SessionStart string is already registered on every machine; a new one would run beside it.
+        self.assertIn(PIN, commands(shipped, "SessionStart"))
+        # Without "|| true" a missing hook file exits 2, which blocks the prompt.
+        self.assertEqual(shipped["hooks"]["UserPromptSubmit"],
+                         [{"hooks": [{"type": "command", "command": PIN + " || true", "timeout": 5}]}])
+        for model in ("claude-opus-5-5", "claude-opus-5-6"):
+            self.assertEqual(shipped["modelSettings"][model]["effortLevel"], "medium")
+
+    def test_sync_check_reports_a_crash_and_stays_silent_when_clean(self) -> None:
+        stub = self.repo / "sync" / "check.py"
+        stub.write_text('raise RuntimeError("boom")\n')
+        code, out, err = self.run_hook("sync_check.py")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertIn("failed (exit 1): RuntimeError: boom", out)
+        stub.write_text("")
+        self.assertEqual(self.run_hook("sync_check.py"), (0, "", ""))
+        stub.write_text('import sys\nprint("[sync-check] stub line")\nsys.exit(2)\n')
+        self.assertEqual(self.run_hook("sync_check.py"), (0, "[sync-check] stub line\n", ""))
+
+
+OLD_PYTHON = "/usr/bin/python3"
+
+
+def python_version(exe: str) -> tuple[int, int] | None:
+    try:
+        r = subprocess.run([exe, "-I", "-c", "import sys; print(*sys.version_info[:2])"], capture_output=True, text=True)
+        return tuple(map(int, r.stdout.split())) if r.returncode == 0 else None
+    except OSError:
+        return None
+
+
+def newer_python(path: str | None = None) -> str | None:
+    return next(filter(None, (shutil.which(f"python3.{n}", path=path) for n in range(11, 30))), None)
+
+
+class OldPythonTest(unittest.TestCase):
+    """The server's python3 is 3.9: hooks run on it, check.py hands over to a newer one."""
+
+    def test_sources_parse_as_python_3_9(self) -> None:
+        for path in [SYNC / "check.py", *sorted((SYNC / "claude" / "hooks").glob("*.py"))]:
+            with self.subTest(path.name):
+                ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 9))
+
+    def run_old(self, path: str) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run(
+                [OLD_PYTHON, str(SYNC / "check.py"), "--claude-home", f"{tmp}/claude", "--codex-home", f"{tmp}/codex",
+                 "--apply", "--profile", "server"],
+                env={**os.environ, "PATH": path, "HOME": tmp}, capture_output=True, encoding="utf-8", timeout=60)
+            return r.returncode, r.stdout
+
+    @unittest.skipUnless((python_version(OLD_PYTHON) or (9, 9)) < (3, 11), f"{OLD_PYTHON} is not older than 3.11")
+    @unittest.skipUnless(newer_python(), "no python3.11+ on PATH under a versioned name")
+    def test_check_hands_over_to_a_newer_python(self) -> None:
+        self.assertEqual(self.run_old(os.environ["PATH"]), (0, "sync check: ok\n"))
+
+    @unittest.skipUnless((python_version(OLD_PYTHON) or (9, 9)) < (3, 11), f"{OLD_PYTHON} is not older than 3.11")
+    @unittest.skipIf(newer_python("/usr/bin:/bin"), "/usr/bin holds a newer Python")
+    def test_check_says_so_when_there_is_no_newer_python(self) -> None:
+        code, out = self.run_old("/usr/bin:/bin")
+        self.assertEqual(code, 2)
+        self.assertIn("[sync-check] check.py needs Python 3.11+", out)
 
 
 if __name__ == "__main__":

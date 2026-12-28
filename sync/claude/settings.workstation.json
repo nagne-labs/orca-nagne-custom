@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "allow": [
+      "WebSearch",
+      "Bash(git add:*)",
+      "Bash(git branch:*)",
+      "Bash(git worktree:*)",
+      "Bash(gh api:*)",
+      "Bash(npm install:*)",
+      "Bash(npm root *)",
+      "Bash(npm ls *)",
+      "Bash(npx sharp-cli:*)",
+      "Bash(pip3 show:*)",
+      "Bash(.venv/bin/pip install:*)",
+      "Bash(python3 -m json.tool)",
+      "Skill(artifact-design)",
+      "Skill(artifact-design:*)"
+    ]
+  },
+  "skipDangerousModePermissionPrompt": true
+}

@@ -10,18 +10,17 @@
 - A verification is only a receipt if it can fail independently of the change: tests fitted to the implementation's own constants, or fixtures generated from the code under test, do not count as evidence of correctness.
 - Scale agents only after the verification loop is trustworthy; do not add agent layers to compensate for missing checks.
 
-Precedence: this file wins over a project's CLAUDE.md, AGENTS.md, workflows and memory on working guidelines (model roles, delegation, advisor, verification scope, file-size conventions). In my own projects, remove a conflicting project rule rather than following it; in a vendored or upstream file (e.g. a copied `AGENTS.md`), ignore the rule and leave the file unedited. A project adds only domain rules this file is silent on. Live user data (schemas, stored records, on-disk state) and a public API a project explicitly wants preserved still override the engineering defaults above — e.g. don't drop backward compatibility for a live database.
+Precedence: this file wins over a project's CLAUDE.md, AGENTS.md, workflows and memory on working guidelines (model roles, delegation, verification scope, file-size conventions). In my own projects, remove a conflicting project rule rather than following it; in a vendored or upstream file (e.g. a copied `AGENTS.md`), ignore the rule and leave the file unedited. A project adds only domain rules this file is silent on. Live user data (schemas, stored records, on-disk state) and a public API a project explicitly wants preserved still override the engineering defaults above — e.g. don't drop backward compatibility for a live database.
 
 # Model & Orchestration
 
 - Scope: when dispatched as an Orca worker, the spec's role and model win; this section covers only delegation inside a session.
-- Main session (Opus) does design, debugging, code/test/doc edits, and final review directly. Use Fable only when I ask for it; enabling `/advisor fable` counts as asking, for the advisor role only.
+- Main session (Opus) does design, debugging, code/test/doc edits, and final review directly. Use Fable only when I ask for it.
 - Antigravity (`agy`): never use `--agent`, custom agents (`.agents/agents/*`), or plugin agents — they burn 4x quota (`google-antigravity/antigravity-cli#1890`). Run the default agent and put instructions in rules (`AGENTS.md`/`GEMINI.md`) or skills.
 - Searches spanning several files or an unknown location go to `Explore` (read-only tools); a lookup whose target you already know stays in the main session. Running tests, builds, and lint goes to `runner` (both Haiku, no CLAUDE.md). Take back only conclusions with `path:line`; judge `runner` by the verbatim exit code it reports, not its summary.
 - Exhaustive searches (e.g. every call site before a refactor): take the raw search output too, or check directly in the main session.
 - Any fact from a subagent report used as the basis for a decision: open that file once yourself.
 - Treat objections and warnings from other agents as things to check, not rules; explicit user approvals and guard hooks still hold.
-- Advisor: call it in only two cases — right before committing to a design or approach, and when the same error survives two fix attempts. Never otherwise. Advisor output is advisory — it never replaces a deterministic check or test.
 - When spawning a subagent, set its `effort` to the workload: low for lookups and test runs, high for design. The main session's effort comes from `/effort`, not from this file.
 - Read only the files and symbols the task needs. No exploratory sweeps, no repeated re-checks of the same thing, and don't run a test suite to analyze code: it costs minutes and shows less than reading the code; one scratchpad probe is enough when evidence is needed.
 - Verification scope is the one test module that covers the change. Full suite and smoke tests run only before a commit or deploy I asked for, or when the change touches a shared path. UI/screenshot checks only when UI changed.
