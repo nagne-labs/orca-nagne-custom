@@ -29,7 +29,7 @@ import check  # noqa: E402
 ORCA_HOOK = {"type": "command", "command": "if [ -n \"${HOME-}\" ]; then /Users/someone/.orca/agent-hooks/claude-hook.sh; fi"}
 
 CODEX_LOCAL = """model = "gpt-6.3-astra"
-model_reasoning_effort = "persistent"
+model_reasoning_effort = "medium"
 personality = "pragmatic"
 plan_mode_reasoning_effort = "high"
 approval_policy = "never"
@@ -354,12 +354,12 @@ class SyncCheckTest(unittest.TestCase):
 
     def test_apply_moves_an_older_codex_model_and_effort(self) -> None:
         cfg = self.codex / "config.toml"
-        cfg.write_text(cfg.read_text().replace('"gpt-6.3-astra"', '"gpt-6.2-sol"').replace('"persistent"', '"high"')
+        cfg.write_text(cfg.read_text().replace('"gpt-6.3-astra"', '"gpt-6.2-sol"').replace('"medium"', '"high"')
                        .replace('plan_mode_reasoning_effort = "high"', 'plan_mode_reasoning_effort = "low"'))
         self.assertEqual(self.run_check("--apply"), (0, "sync check: ok\n"))
         t = tomllib.loads(cfg.read_text())
         self.assertEqual((t["model"], t["model_reasoning_effort"], t["plan_mode_reasoning_effort"]),
-                         ("gpt-6.3-astra", "persistent", "high"))
+                         ("gpt-6.3-astra", "medium", "high"))
 
     def test_rtk_detection_covers_windows_installs(self) -> None:
         # A Windows hook may run without Cargo on PATH; missing the .exe would swap RTK.md.

@@ -71,7 +71,7 @@ Known gaps: a session opened after a raise was saved but before the raising sess
 
 Do these on the machine itself. Close running Claude and Codex sessions afterwards so new sessions load the new settings.
 
-Existing workstations have no stored profile yet: pass `--profile workstation` on the first check and apply. Before applying, confirm that `codex debug models` lists `gpt-6.3-astra` with the effort `persistent`; update Codex if it does not.
+Existing workstations have no stored profile yet: pass `--profile workstation` on the first check and apply. Before applying, confirm that `codex debug models` lists `gpt-6.3-astra`; update Codex if it does not.
 
 ### MacBook Pro (macOS)
 
