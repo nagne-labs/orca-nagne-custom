@@ -5,8 +5,8 @@
 // targets this desktop. Explicit terminal stops are handled separately in close.ts.
 import { execFile } from 'node:child_process'
 import {
-  inventory, readLocalTerminals, readPairedActivity, resourcesPath, revealChatOnHost, revealOnDesktop, showOnDesktop,
-  type ChatReveal, type DesktopReveal
+  inventory, readLocalTerminals, readPairedActivity, resourcesPath, revealOnDesktop, showOnDesktop,
+  type DesktopReveal
 } from './desktop'
 import { LOCAL_ENV, type AgentRow, type EnvMeta, type Source, type WorkspaceRow } from './model'
 
@@ -338,8 +338,9 @@ export async function resolveTerminal(source: Source, cli: string, run: CliRun, 
   const asleep = result.terminals.filter(processless)
   if (asleep.length) return asleep.find((t) => t.handle === preferred) ?? asleep[0]
 
-  // Require a complete, empty inventory, then verify the checkout before creating.
-  if (source.bot || ws.kind !== 'worktree' || !ws.path || !selector.startsWith('identity:') ||
+  // Require a complete, empty inventory, then verify the checkout before creating. A running chat has no
+  // terminal either, and a shell beside it would only hide it.
+  if (source.bot || chatSession(source.agents) !== undefined || ws.kind !== 'worktree' || !ws.path || !selector.startsWith('identity:') ||
       result.truncated !== false || result.totalCount !== 0 || result.terminals.length) return
   const { worktree } = await run(cli, ['worktree', 'show', ...scope]) as { worktree?: {
     id?: string; identity?: { key?: string }; hostId?: string; path?: string; git?: { path?: string }; isArchived?: boolean
@@ -353,8 +354,7 @@ export async function resolveTerminal(source: Source, cli: string, run: CliRun, 
   return terminal
 }
 
-export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun = runCli, reveal: DesktopReveal = revealOnDesktop,
-  chat: ChatReveal = revealChatOnHost): RemoteSource {
+export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun = runCli, reveal: DesktopReveal = revealOnDesktop): RemoteSource {
   const readHost = (cli: string, id: string) => inventory(
     run(cli, ['worktree', 'ps', '--environment', id, '--limit', '500']),
     run(cli, ['terminal', 'list', '--environment', id, '--limit', '500'])
@@ -388,12 +388,9 @@ export function createCliRemote(defaultCli: string = resolveCli(), run: CliRun =
     async open(source, override, current) {
       const { env, ws, worktreeId } = source
       if (!worktreeId || ws.hostId !== `runtime:${encodeURIComponent(env)}` || !current()) return false
-      // A headless worker's chat is a tab of its own, not a terminal. Show it when its host still has it.
+      // A headless worker's chat is a tab of its own, not a terminal. This desktop opens it by its id.
       const session = chatSession(source.agents)
-      if (session && await chat(env, session)) {
-        if (!current()) return false
-        return reveal({ executionHostId: ws.hostId, worktreeId, tabId: `agent-session:${session}` })
-      }
+      if (session && await reveal({ executionHostId: ws.hostId, worktreeId, tabId: `agent-session:${session}` })) return true
       if (!current()) return false
       const pane = await resolveTerminal(source, override || defaultCli, run, current)
       if (!current() || !pane?.tabId || pane.tabId.length > 128) return false

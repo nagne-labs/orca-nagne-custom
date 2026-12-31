@@ -9,6 +9,11 @@ These notes describe each version at the time it shipped. For current behavior, 
 - The status counts, search and refresh stay at the top while the list scrolls. An open search field stays with them.
 - A **Bots** heading folds every bot at once, including starred and running ones. The line under it still counts bots that need input, finished or are running. The panel remembers the fold. **Mark as seen** covers visible rows only, so it skips folded bots.
 
+### Open a paired computer's running chat without an extra tab
+
+- Selecting a paired workspace whose agent runs as a chat, such as a bot's worker, opens that chat. Before, the paired computer refused Focus's request, so Focus opened a new shell beside the running chat.
+- Focus no longer opens a shell in any workspace that has a running chat.
+
 ## 0.9.13
 
 ### Open sleeping workspaces

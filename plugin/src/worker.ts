@@ -1,7 +1,7 @@
 // The plugin's one worker. Each customization registers itself here; add the next one beside Focus.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createAvatars } from './focus/avatar'
-import { desktopClientPath, readDesktopActivity, revealChatOnHost } from './focus/desktop'
+import { desktopClientPath, readDesktopActivity, revealLocalChat } from './focus/desktop'
 import { createCliRemote } from './focus/remote'
 import { activateFocus } from './focus/worker'
 
@@ -12,7 +12,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   features.push(activateFocus(orca, {
     remote: createCliRemote(), avatars: createAvatars(),
     activity: desktop ? readDesktopActivity : undefined,
-    chat: desktop ? revealChatOnHost : undefined
+    chat: desktop ? revealLocalChat : undefined
   }))
 }
 

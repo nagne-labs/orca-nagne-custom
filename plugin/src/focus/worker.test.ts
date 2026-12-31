@@ -503,21 +503,21 @@ test('a local checkout with only a sleeping tab opens as a sidebar click does', 
 test('a local headless worker shows as working and a click opens its chat, not a terminal', async () => {
   const id = `identity:${headlessPsRow.identity.key}`
   for (const shown of [true, false]) {
-    const asked: [string, string][] = []
+    const asked: string[] = []
     const cli: string[][] = []
     const host = await start({
       workspaces: list(row('inactive', false, { id, status: { state: 'inactive', terminalCount: 0, unread: false, lastActivityAt: LAST } })),
       // Even a project hidden in the sidebar lists its running worker.
       projects: [{ id: 'p-api', name: 'api', kind: 'git', hostId: 'local', path: '/w', hidden: true }],
       activity: async () => ({ worktrees: [headlessPsRow] }),
-      chat: async (env, session) => { asked.push([env, session]); return shown },
+      chat: async (session) => { asked.push(session); return shown },
       terminalCli: async (_, args) => { cli.push(args); return { terminals: [], totalCount: 0, truncated: true } }
     })
     const item = (await fresh()).environments[0]!.active[0]!
     assert.equal(item.status, 'working')
     assert.equal(item.summary, 'Fix the login redirect')
     assert.deepEqual(await worker!.request('focus.open', { id }), { opened: shown })
-    assert.deepEqual(asked, [['local', HEADLESS_SESSION]])
+    assert.deepEqual(asked, [HEADLESS_SESSION])
     // Shown: Orca brings the workspace forward with the chat selected. Gone: the terminal route as before.
     assert.deepEqual(host.callsOf('workspace.open'), shown ? [{ workspaceId: id }] : [])
     assert.equal(cli.length, shown ? 0 : 1)

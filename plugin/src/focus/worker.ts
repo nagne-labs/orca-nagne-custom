@@ -527,7 +527,7 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
     if (!current() || !source) return false
     // A headless worker's chat is its own tab: select it, then show the workspace.
     const session = source.bot ? undefined : chatSession(source.agents)
-    const chat = session && deps.chat ? await deps.chat(LOCAL_ENV, session) : false
+    const chat = session && deps.chat ? await deps.chat(session) : false
     if (!current()) return false
     if (chat || source.bot || source.ws.kind !== 'worktree' || source.ws.hostId !== 'local') {
       return (await orca.host.call('workspace.open', { workspaceId })).opened

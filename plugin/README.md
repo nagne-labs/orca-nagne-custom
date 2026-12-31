@@ -147,8 +147,7 @@ For version-specific behavior, see the [changelog](CHANGELOG.md).
 - **Paired navigation depends on Orca's desktop client.** Focus can open a live host-qualified
   workspace from `workspace.list`. Otherwise it reads the paired terminal list on click and calls
   `terminal.reveal` on the current desktop with the host, worktree and actual tab ids. A headless
-  worker's chat is first published for this computer with `agentSession.reveal`, then revealed as its
-  `agent-session:<id>` tab. These internal interfaces can change with Orca updates. Paired folder workspaces use `workspace.open` directly.
+  worker's chat opens as its `agent-session:<id>` tab, and Focus never opens a shell beside it. These internal interfaces can change with Orca updates. Paired folder workspaces use `workspace.open` directly.
 - **A `Done` mark on a paired server** clears when you open it through Focus, mark it as seen or its
   agent starts again. A failed switch keeps the mark.
 - **A stop is noticed only while Orca runs.** The mark is set when the worker sees a busy

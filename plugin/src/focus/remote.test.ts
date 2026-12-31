@@ -312,23 +312,19 @@ describe('a headless worker (structured chat, no terminal)', () => {
       agents: [agent, waiting] }] })[0]!.agents), undefined)
   })
 
-  test('opens the chat on this desktop once its host has it, else falls back to the terminals', async () => {
+  test('opens the chat tab on this desktop, else an existing terminal, and never a new shell', async () => {
     const source = paired({ worktrees: [headlessPsRow] })
-    for (const shown of [true, false]) {
-      const asked: [string, string][] = []
+    const chat = { executionHostId: 'runtime:e-work', worktreeId: source.worktreeId, tabId: `agent-session:${HEADLESS_SESSION}` }
+    const terminal = { worktreeId: source.worktreeId, executionHostId: 'local', connected: true, orphaned: false,
+      ptyId: 'pty', incarnationId: 'inc', handle: 'term_1', tabId: 'agent-tab', leafId: 'leaf' }
+    for (const [shown, terminals] of [[true, []], [false, [terminal]], [false, []]] as const) {
       const targets: RevealTarget[] = []
-      const cli: string[][] = []
       const remote = createCliRemote('orca', async (_, args) => {
-        cli.push(args)
-        return { terminals: [{ worktreeId: source.worktreeId, executionHostId: 'local', connected: true, orphaned: false,
-          ptyId: 'pty', incarnationId: 'inc', handle: 'term_1', tabId: 'agent-tab', leafId: 'leaf' }] }
-      }, async (target) => { targets.push(target); return true }, async (env, session) => { asked.push([env, session]); return shown })
-      assert.equal(await remote.open!(source, '', () => true), true)
-      assert.deepEqual(asked, [['e-work', HEADLESS_SESSION]])
-      assert.deepEqual(targets, [shown
-        ? { executionHostId: 'runtime:e-work', worktreeId: source.worktreeId, tabId: `agent-session:${HEADLESS_SESSION}` }
-        : { executionHostId: 'runtime:e-work', worktreeId: source.worktreeId, tabId: 'agent-tab', leafId: 'leaf' }])
-      assert.equal(cli.length, shown ? 0 : 1)
+        assert.deepEqual([shown, args[1]], [false, 'list'])
+        return { terminals, totalCount: terminals.length, truncated: false }
+      }, async (target) => { targets.push(target); return shown || target.tabId === 'agent-tab' })
+      assert.equal(await remote.open!(source, '', () => true), shown || terminals.length > 0)
+      assert.deepEqual(targets, terminals.length ? [chat, { ...chat, tabId: 'agent-tab', leafId: 'leaf' }] : [chat])
     }
   })
 })
