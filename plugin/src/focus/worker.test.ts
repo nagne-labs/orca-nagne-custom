@@ -483,6 +483,23 @@ test('concurrent clicks on a closed local checkout open one shell and a later cl
   assert.deepEqual(host.callsOf('workspace.open'), [])
 })
 
+test('a local checkout with only a sleeping tab opens as a sidebar click does', async () => {
+  const id = 'identity:wt2:local:test'
+  const host = await start({
+    workspaces: list(row('inactive', false, { id, path: '/work/api/test' })),
+    settings: { pairedEnvironments: false },
+    terminalCli: async (_, args) => {
+      assert.equal(args[1], 'list')
+      return { terminals: [{ worktreeId: 'raw', handle: 'term_old', tabId: 'old', leafId: 'leaf', ptyId: null, incarnationId: null,
+        executionHostId: 'local', connected: false, orphaned: false }], totalCount: 1, truncated: false }
+    }
+  })
+  await fresh()
+  assert.deepEqual(await worker!.request('focus.open', { id }), { opened: true })
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: id }])
+  assert.deepEqual(host.callsOf('terminal.focus'), [])
+})
+
 test('a local headless worker shows as working and a click opens its chat, not a terminal', async () => {
   const id = `identity:${headlessPsRow.identity.key}`
   for (const shown of [true, false]) {

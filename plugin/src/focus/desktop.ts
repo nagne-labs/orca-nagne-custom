@@ -30,16 +30,29 @@ type EnvironmentStoreModule = {
   useInlineEnvironmentStoreForCli(): void
 }
 
-/** Resolve only the running desktop's own module, never code next to a user-configured CLI. */
-export function desktopClientPath(execPath: string, platform: string): string | null {
+/**
+ * The `resources` folder of the Orca this worker runs in, with forward slashes. Orca names it in
+ * ORCA_APP_RESOURCES_PATH when it runs plugins on its bundled runtime
+ * (`resources/runtime/bun-aot/orca-runtime`), which is not the app's own executable. Otherwise it is
+ * derived from the executable's path; null outside an Orca app.
+ */
+export function resourcesPath(execPath: string, platform: string, named?: string): string | null {
+  const given = named?.trim().replaceAll('\\', '/').replace(/\/+$/, '')
+  if (given && /^(\/|[a-z]:\/)/i.test(given)) return given
   const path = execPath.replaceAll('\\', '/')
-  const client = 'app.asar.unpacked/out/cli/runtime/client.js'
   const contents = path.indexOf('.app/Contents/')
-  if (platform === 'darwin' && contents > 0) return path.slice(0, contents) + '.app/Contents/Resources/' + client
+  if (platform === 'darwin') return contents > 0 ? path.slice(0, contents) + '.app/Contents/Resources' : null
+  const runtime = path.lastIndexOf('/resources/runtime/bun-aot/')
+  if (runtime > 0) return path.slice(0, runtime) + '/resources'
   if ((platform === 'win32' && /\/orca\.exe$/i.test(path)) || (platform === 'linux' && /\/orca$/i.test(path))) {
-    return path.slice(0, path.lastIndexOf('/')) + '/resources/' + client
+    return path.slice(0, path.lastIndexOf('/')) + '/resources'
   }
   return null
+}
+
+/** Resolve only the running desktop's own module, never code next to a user-configured CLI. */
+export function desktopClientPath(resources = resourcesPath(process.execPath, process.platform, process.env.ORCA_APP_RESOURCES_PATH)): string | null {
+  return resources && resources + '/app.asar.unpacked/out/cli/runtime/client.js'
 }
 
 /**
@@ -48,7 +61,7 @@ export function desktopClientPath(execPath: string, platform: string): string | 
  * Load lazily so an incompatible desktop never breaks the rest of Focus.
  */
 function desktop(timeout: number, environment: string | null = null): DesktopClient {
-  const path = desktopClientPath(process.execPath, process.platform)
+  const path = desktopClientPath()
   if (!path) throw new Error('Open Focus in the Orca desktop app to switch workspaces.')
   try {
     const { RuntimeClient } = createRequire(process.execPath)(path) as ClientModule
@@ -95,7 +108,7 @@ export async function readDesktopActivity(): Promise<unknown> {
 
 /** The plugin host's id-only list cannot distinguish a sleeping agent pane from a live shell. */
 export function readLocalTerminals(worktree: string): Promise<unknown> | undefined {
-  if (!desktopClientPath(process.execPath, process.platform)) return
+  if (!desktopClientPath()) return
   return desktop(3000).call('terminal.list', {
     worktree, limit: 500, includeVisualLayouts: false, includePreview: false
   }).then((r) => r.result)
@@ -105,7 +118,7 @@ export function readLocalTerminals(worktree: string): Promise<unknown> | undefin
  * The packaged CLI does not ship a separate environment-store worker. Older bundles
  * without the inline entry point use the ordinary CLI instead. */
 function pairedClient(id: string): DesktopClient | null {
-  const path = desktopClientPath(process.execPath, process.platform)
+  const path = desktopClientPath()
   if (!path || !id || id === 'local') return null
   try {
     const store = createRequire(process.execPath)(path.replace('cli/runtime/client.js',

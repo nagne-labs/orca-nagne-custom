@@ -1,6 +1,6 @@
 # Orca Nagne Custom code map
 
-This map covers Focus 0.9.12, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
+This map covers Focus 0.9.13, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
 
 ## Where to make a change
 
@@ -23,7 +23,7 @@ This map covers Focus 0.9.12, the sidebar presets and the configuration sync too
 3. For each paired computer, the CLI supplies `worktree ps` and `terminal list`. Focus joins records by host and workspace selector, checks the actual workspace ID and disambiguates matching labels with a short path.
 4. The model reconciles live states, completions and acknowledgments. `buildSnapshot` groups rows by host and separates bots. `groupByAge` classifies idle workspaces. The panel and status bar share these results. `updateJumpButtons` maintains up to three command targets even when the display limit is zero.
 5. The panel requests `focus.list`. The worker emits `focus.changed` when the view changes. Search includes collapsed rows and calls `focus.searchQuiet` for matches beyond the initial limit.
-6. A row and its shortcut share `openRow`. Repeated clicks on one row share a request. When the most urgent live agent is a headless (structured) chat (`chatSession`), `revealChatOnHost` asks its host to show that chat; then local rows use `workspace.open` and paired rows reveal the `agent-session:<id>` tab. If the host no longer has the chat, the terminal route follows. `resolveTerminal` looks up live tabs. With none, it picks a live PTY whose tab was closed (`detachedPty`); `terminal.reveal` reattaches it. A complete empty result allows Focus to verify the checkout and open a plain shell. Local tabs use `terminal.focus`. Paired tabs use `terminal.reveal` on the current desktop. Folder workspaces and directly available remote workspaces use `workspace.open`. A failed switch preserves the completion.
+6. A row and its shortcut share `openRow`. Repeated clicks on one row share a request. When the most urgent live agent is a headless (structured) chat (`chatSession`), `revealChatOnHost` asks its host to show that chat; then local rows use `workspace.open` and paired rows reveal the `agent-session:<id>` tab. If the host no longer has the chat, the terminal route follows. `resolveTerminal` looks up live tabs. With none, it picks a live PTY whose tab was closed (`detachedPty`); `terminal.reveal` reattaches it. If only sleeping tabs remain (`processless`), local rows use `workspace.open` and paired rows reveal the tab, so Orca wakes it. A complete empty result allows Focus to verify the checkout and open a plain shell. Local tabs use `terminal.focus`. Paired tabs use `terminal.reveal` on the current desktop. Folder workspaces and directly available remote workspaces use `workspace.open`. A failed switch preserves the completion.
 
 ### State and lifetime
 

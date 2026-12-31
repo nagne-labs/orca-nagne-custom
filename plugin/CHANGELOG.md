@@ -2,6 +2,18 @@
 
 These notes describe each version at the time it shipped. For current behavior, see the [plugin guide](README.md). Download packaged builds from [GitHub Releases](https://github.com/nagne-labs/orca-nagne-custom/releases).
 
+## 0.9.13
+
+### Open sleeping workspaces
+
+- Selecting a workspace whose tabs are all asleep opens it, as a click in Orca's sidebar does. Before, Focus said it could not open the workspace, because current Orca lists a sleeping tab as disconnected. This works for local and paired workspaces.
+- Opening such a workspace can now resume its Claude or Codex session. Focus used to leave agents stopped and open a new shell. It still opens a plain shell when a Git workspace has no tabs.
+
+### Find the Orca CLI on Windows again
+
+- Reading paired computers on Windows no longer fails with `ENOENT ... runtime\bun-aot\resources\bin\orca.exe`. Current Orca runs plugins on a bundled runtime instead of `Orca.exe`, and Focus looked for the CLI next to that runtime. It now uses the resources folder Orca names, or works it out from the runtime's path.
+- The same fix restores the path to Orca's desktop client on Windows, which Focus uses to open paired workspaces and chat tabs. Checked on Windows 11: the paired computers load again and the desktop client answers.
+
 ## 0.9.12
 
 ### Headless workers show as working and open their chat
