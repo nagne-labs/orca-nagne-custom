@@ -1,6 +1,6 @@
 # Orca Nagne Custom code map
 
-This map covers Focus 0.9.12, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
+This map covers Focus 0.9.13, the sidebar presets and the configuration sync tools. Start with the [project overview](../README.md), [plugin guide](../plugin/README.md) or [changelog](../plugin/CHANGELOG.md). A [Korean edition](CODEMAP.ko.md) is also available.
 
 ## Where to make a change
 

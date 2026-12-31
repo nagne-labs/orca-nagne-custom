@@ -8,7 +8,7 @@ import { activateFocus } from './focus/worker'
 const features: { dispose(): void }[] = []
 
 export default function activate(orca: OrcaWorkerApi): void {
-  const desktop = desktopClientPath(process.execPath, process.platform) !== null
+  const desktop = desktopClientPath() !== null
   features.push(activateFocus(orca, {
     remote: createCliRemote(), avatars: createAvatars(),
     activity: desktop ? readDesktopActivity : undefined,

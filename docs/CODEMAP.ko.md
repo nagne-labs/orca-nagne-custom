@@ -1,6 +1,6 @@
 # orca-nagne-custom 코드맵
 
-Focus 0.9.12 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
+Focus 0.9.13 기준입니다. [English](CODEMAP.md) · 사용자 안내는 [한국어](../README.ko.md)와 [English](../README.md), 릴리스별 변경 내역은 [CHANGELOG](../plugin/CHANGELOG.md)에 있습니다.
 
 ## 변경할 곳 찾기
 

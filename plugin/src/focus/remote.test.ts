@@ -1,6 +1,6 @@
 import { assert, describe, test } from 'orca/testing'
 import { HEADLESS_SESSION, headlessPsRow, psResult } from './fixtures'
-import { desktopClientPath, type RevealTarget } from './desktop'
+import { desktopClientPath, resourcesPath, type RevealTarget } from './desktop'
 import { liveStatus, summaryOf } from './model'
 import { chatSession, createCliRemote, localActivityFromPs, PANEL_PLUGIN, remoteId, resolveCli, selectorOf, sourcesFromPs } from './remote'
 
@@ -142,25 +142,30 @@ describe('reading a paired environment', () => {
 })
 
 describe('finding the Orca CLI', () => {
+  const cli = (execPath: string, platform: string, named?: string) => resolveCli(platform, resourcesPath(execPath, platform, named))
+  const installed = 'C:\\Users\\me\\AppData\\Local\\Programs\\orca\\resources'
+
   test('on macOS it is the one inside the app this worker runs in', () => {
-    assert.equal(
-      resolveCli('/Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper', 'darwin'),
-      '/Applications/Orca.app/Contents/Resources/bin/orca'
-    )
+    for (const exec of ['Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper', 'Resources/runtime/bun-aot/orca-runtime']) {
+      assert.equal(cli('/Applications/Orca.app/Contents/' + exec, 'darwin'), '/Applications/Orca.app/Contents/Resources/bin/orca')
+    }
   })
 
   test('on Windows it is orca.exe in resources\\bin next to Orca.exe', () => {
-    assert.equal(
-      resolveCli('C:\\Users\\me\\AppData\\Local\\Programs\\orca\\Orca.exe', 'win32'),
-      'C:\\Users\\me\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
-    )
-    assert.equal(resolveCli('C:/Program Files/Orca/Orca.exe', 'win32'), 'C:/Program Files/Orca\\resources\\bin\\orca.exe')
+    assert.equal(cli('C:\\Users\\me\\AppData\\Local\\Programs\\orca\\Orca.exe', 'win32'), installed + '\\bin\\orca.exe')
+    assert.equal(cli('C:/Program Files/Orca/Orca.exe', 'win32'), 'C:\\Program Files\\Orca\\resources\\bin\\orca.exe')
   })
 
-  test('elsewhere, or when the runtime is not an .exe, it is `orca` on PATH', () => {
-    assert.equal(resolveCli('C:\\tools\\node', 'win32'), 'orca')
-    assert.equal(resolveCli('/usr/bin/node', 'darwin'), 'orca')
-    assert.equal(resolveCli('/usr/bin/node', 'linux'), 'orca')
+  test('on Windows it is the same one when Orca runs the worker on its bundled runtime', () => {
+    assert.equal(cli(installed + '\\runtime\\bun-aot\\orca-runtime.exe', 'win32'), installed + '\\bin\\orca.exe')
+    assert.equal(cli('D:\\data\\bun-aot\\orca-runtime-0123.exe', 'win32', installed), installed + '\\bin\\orca.exe')
+  })
+
+  test('elsewhere, or when the runtime is not Orca, it is `orca` on PATH', () => {
+    assert.equal(cli('C:\\tools\\node.exe', 'win32'), 'orca')
+    assert.equal(cli('C:\\tools\\node.exe', 'win32', 'resources'), 'orca')
+    assert.equal(cli('/usr/bin/node', 'darwin'), 'orca')
+    assert.equal(cli('/usr/bin/node', 'linux'), 'orca')
   })
 })
 
@@ -176,12 +181,14 @@ describe('paired workspace navigation', () => {
 
   test('the desktop client comes from the running macOS or Windows app', () => {
     const client = 'app.asar.unpacked/out/cli/runtime/client.js'
-    assert.equal(desktopClientPath('/Applications/Orca.app/Contents/MacOS/Orca', 'darwin'),
+    assert.equal(desktopClientPath(resourcesPath('/Applications/Orca.app/Contents/MacOS/Orca', 'darwin')),
       '/Applications/Orca.app/Contents/Resources/' + client)
-    assert.equal(desktopClientPath('C:\\Program Files\\Orca\\Orca.exe', 'win32'),
+    assert.equal(desktopClientPath(resourcesPath('C:\\Program Files\\Orca\\Orca.exe', 'win32')),
       'C:/Program Files/Orca/resources/' + client)
-    assert.equal(desktopClientPath('C:\\bin\\node.exe', 'win32'), null)
-    assert.equal(desktopClientPath('/usr/bin/node', 'darwin'), null)
+    assert.equal(desktopClientPath(resourcesPath('C:\\Program Files\\Orca\\resources\\runtime\\bun-aot\\orca-runtime.exe', 'win32')),
+      'C:/Program Files/Orca/resources/' + client)
+    assert.equal(desktopClientPath(resourcesPath('C:\\bin\\node.exe', 'win32')), null)
+    assert.equal(desktopClientPath(resourcesPath('/usr/bin/node', 'darwin')), null)
   })
 
   test('uses the current agent pane over an unrelated shell and skips orphaned panes', async () => {

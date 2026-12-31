@@ -5,7 +5,7 @@
 // targets this desktop. Explicit terminal stops are handled separately in close.ts.
 import { execFile } from 'node:child_process'
 import {
-  inventory, readLocalTerminals, readPairedActivity, revealChatOnHost, revealOnDesktop, showOnDesktop,
+  inventory, readLocalTerminals, readPairedActivity, resourcesPath, revealChatOnHost, revealOnDesktop, showOnDesktop,
   type ChatReveal, type DesktopReveal
 } from './desktop'
 import { LOCAL_ENV, type AgentRow, type EnvMeta, type Source, type WorkspaceRow } from './model'
@@ -222,19 +222,16 @@ export function sourcesFromPs(envId: string, result: unknown): PairedSource[] {
 }
 
 /**
- * The CLI that ships inside the Orca this worker runs in: `Contents/Resources/bin/orca` in the
- * macOS app, `resources\\bin\\orca.exe` next to `Orca.exe` on Windows (the worker's `PATH` need not
- * list it, and Node cannot start a `.cmd` without a shell). `orca` on PATH anywhere else.
+ * The CLI that ships inside the Orca this worker runs in: `bin/orca` in the macOS app's resources,
+ * `bin\\orca.exe` on Windows (the worker's `PATH` need not list it, and Node cannot start a `.cmd`
+ * without a shell). `orca` on PATH anywhere else.
  */
-export function resolveCli(execPath: string = process.execPath, platform: string = process.platform): string {
-  if (platform === 'darwin') {
-    const at = execPath.indexOf('.app/Contents/')
-    if (at !== -1) return `${execPath.slice(0, at)}.app/Contents/Resources/bin/orca`
-  }
-  if (platform === 'win32') {
-    const at = Math.max(execPath.lastIndexOf('\\'), execPath.lastIndexOf('/'))
-    if (at > 0 && /\.exe$/i.test(execPath)) return `${execPath.slice(0, at)}\\resources\\bin\\orca.exe`
-  }
+export function resolveCli(
+  platform: string = process.platform,
+  resources = resourcesPath(process.execPath, platform, process.env.ORCA_APP_RESOURCES_PATH)
+): string {
+  if (resources && platform === 'darwin') return `${resources}/bin/orca`
+  if (resources && platform === 'win32') return `${resources}/bin/orca.exe`.replaceAll('/', '\\')
   return 'orca'
 }
 

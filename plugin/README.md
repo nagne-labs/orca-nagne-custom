@@ -135,7 +135,7 @@ For version-specific behavior, see the [changelog](CHANGELOG.md).
   workspace rechecks the relevant computers through the desktop client or configured CLI.
   These checks reuse results for 15 seconds and preserve the last state on failure. Work that starts
   and stops between two reads can go unnoticed. The CLI is found inside the
-  Orca app on macOS and next to `Orca.exe` on Windows (`resources\bin\orca.exe`; Node cannot
+  Orca app on macOS and Windows (`resources\bin\orca.exe`; Node cannot
   start the `orca.cmd` wrapper without a shell). Elsewhere `orca` must be on the worker's `PATH`, or
   set `Orca CLI path`. Verified on Windows 11 with Orca 1.4.x; Linux is not verified.
 - **Back after opening a bot from the panel skips a step.** Orca's `workspace.open` shows a folder

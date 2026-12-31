@@ -25,4 +25,4 @@ declare module 'node:fs/promises' {
   export function readFile(path: string, encoding: 'utf8'): Promise<string>
 }
 
-declare const process: { readonly execPath: string; readonly platform: string }
+declare const process: { readonly execPath: string; readonly platform: string; readonly env: Record<string, string | undefined> }
