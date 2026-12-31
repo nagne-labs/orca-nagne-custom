@@ -409,6 +409,21 @@ test('pinned bots are listed, the rest fold, and the buttons move a bot across',
   assert.deepEqual(panel.errors, [])
 })
 
+test('one fold hides every bot, keeps their counts and drops them from Mark as seen', async () => {
+  const lead = { ...threeEnvironments.bots.pinned[0]!, status: 'done' as const, completion: 7 }
+  const data = { ...threeEnvironments, bots: { ...threeEnvironments.bots, pinned: [lead] } }
+  panel = await mount(panelModule, { host: hostWith(data), locale: 'en' })
+  assert.equal(isOpen('Bots 3'), true)
+  assert.ok(panel.find({ type: 'Button', text: 'Mark 1 as seen' }))
+  await panel.toggle(fold('Bots 3'))
+  assert.equal(isOpen('Bots 3'), false)
+  const folded = panel.findAll({ type: 'Collapsible' }).find((e) => e.props.title === 'Bots 3')
+  assert.match(String(folded?.props.description), /Done 1/)
+  assert.equal(panel.find({ type: 'Button', text: /as seen/ }), null)
+  assert.equal((panel.persisted.plugin['focus.view'] as { allBots?: boolean }).allBots, false)
+  assert.deepEqual(panel.errors, [])
+})
+
 test('completion check and running spinners share a fixed 16px slot with the seen dot', async () => {
   panel = await mount(panelModule, { host: hostWith(botActivity), locale: 'en' })
   const slots = nodes().filter(({ node }) => node.type === 'Box' && node.props?.width === 16 && node.props.height === 16)

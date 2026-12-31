@@ -2,6 +2,13 @@
 
 These notes describe each version at the time it shipped. For current behavior, see the [plugin guide](README.md). Download packaged builds from [GitHub Releases](https://github.com/nagne-labs/orca-nagne-custom/releases).
 
+## 0.9.14
+
+### Keep the top bar in view and fold every bot
+
+- The status counts, search and refresh stay at the top while the list scrolls. An open search field stays with them.
+- A **Bots** heading folds every bot at once, including starred and running ones. The line under it still counts bots that need input, finished or are running. The panel remembers the fold. **Mark as seen** covers visible rows only, so it skips folded bots.
+
 ## 0.9.13
 
 ### Open sleeping workspaces

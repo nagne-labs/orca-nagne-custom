@@ -25,6 +25,7 @@ import {
   Stack,
   Text,
   update,
+  type OrcaNode,
   type PanelContext
 } from 'orca'
 import {
@@ -49,7 +50,8 @@ let lookup = 0
 const focused = atom<string | null>(null)
 
 /** Which folds you opened or closed by hand; anything not listed follows the default. */
-type ViewState = { env: Record<string, boolean>; older?: Record<string, boolean>; bots: boolean | null }
+type ViewState = { env: Record<string, boolean>; older?: Record<string, boolean>; bots: boolean | null; allBots?: boolean }
+// `bots` is the fold of the other bots, `allBots` the one around every bot (open unless you close it).
 // `older` is optional: a view saved by 0.2 has `idle` in its place, and that fold state is dropped.
 const view = atom<ViewState>('focus.view', { env: {}, older: {}, bots: null }, { persist: 'plugin' })
 
@@ -537,28 +539,40 @@ function Environment({ section }: { section: EnvSection }) {
   )
 }
 
+/** Pinned and active bots; without any, the fold of the other bots is the only one. */
+function listedBots(bots: BotSection): FocusItem[] {
+  return [...bots.pinned, ...(bots.active ?? [])]
+}
+
 function Bots({ bots }: { bots: BotSection }) {
   const labels = t()
   const state = read(view)
-  const active = bots.active ?? []
-  if (bots.pinned.length + active.length + bots.folded.length === 0) return null
+  const listed = listedBots(bots)
+  const all = [...listed, ...bots.folded]
+  if (all.length === 0) return null
+  const others = bots.folded.length > 0 ? (
+    <Collapsible
+      title={listed.length > 0 ? labels.otherBots(bots.folded.length) : labels.bots(bots.folded.length)}
+      description={tally(bots.folded) || undefined}
+      open={state.bots ?? false}
+      onChange={(open) => update(view, (v) => ({ ...v, bots: open }))}
+    >
+      <Rows items={bots.folded} />
+    </Collapsible>
+  ) : null
+  if (listed.length === 0) return others
   return (
-    <Stack gap="xs">
-      {bots.pinned.map((item) => (
-        <StarRow key={item.id} item={item} />
-      ))}
-      {active.length ? <Rows items={active} /> : null}
-      {bots.folded.length > 0 ? (
-        <Collapsible
-          title={bots.pinned.length + active.length > 0 ? labels.otherBots(bots.folded.length) : labels.bots(bots.folded.length)}
-          description={tally(bots.folded) || undefined}
-          open={state.bots ?? false}
-          onChange={(open) => update(view, (v) => ({ ...v, bots: open }))}
-        >
-          <Rows items={bots.folded} />
-        </Collapsible>
-      ) : null}
-    </Stack>
+    <Collapsible
+      title={labels.bots(all.length)}
+      description={tally(all) || undefined}
+      open={state.allBots ?? true}
+      onChange={(open) => update(view, (v) => ({ ...v, allBots: open }))}
+    >
+      <Stack gap="xs">
+        <Rows items={listed} />
+        {others}
+      </Stack>
+    </Collapsible>
   )
 }
 
@@ -575,10 +589,11 @@ function resultsFor(data: FocusSnapshot): FocusItem[] | null {
 }
 
 function visibleCompletions(data: FocusSnapshot, results: FocusItem[] | null): Completion[] {
+  const listed = listedBots(data.bots)
+  const botsOpen = listed.length === 0 || (read(view).allBots ?? true)
   const visible = results ?? [
-    ...data.bots.pinned,
-    ...(data.bots.active ?? []),
-    ...(read(view).bots ? data.bots.folded : []),
+    ...(botsOpen ? listed : []),
+    ...(botsOpen && read(view).bots ? data.bots.folded : []),
     ...data.environments.flatMap((s) => isExpanded(s) && read(editing) !== s.id ? [...s.pinned, ...s.active] : [])
   ]
   return visible.flatMap((i) => i.status === 'done' && i.completion !== undefined ? [{ id: i.id, token: i.completion }] : [])
@@ -653,9 +668,9 @@ export default function Panel() {
   const results = data ? resultsFor(data) : null
   const done = data ? visibleCompletions(data, results) : []
   const searchOpen = read(searching)
-  const header = (
+  // panel.css keeps this part in view while the list scrolls.
+  const toolbar = (
     <Stack gap="xs">
-      {closeNotice()}
       <Row gap="xs" align="center">
         <Box grow shrink minWidth={0}>
           {results ? <Text muted size="xs">{labels.matches(results.length)}</Text> : (
@@ -680,6 +695,11 @@ export default function Panel() {
         </Box>
       </Row>
       {searchOpen ? <SearchControls /> : null}
+    </Stack>
+  )
+  const notices = (
+    <Stack gap="xs">
+      {closeNotice()}
       {data?.loadingPaired ? <Text muted size="xs">{labels.loadingPaired}</Text> : null}
       {done.length > 0 ? (
         <Row justify="end">
@@ -694,45 +714,28 @@ export default function Panel() {
       {error}
     </Callout>
   ) : null
-  if (!data) {
-    return (
-      <Stack gap="sm">
-        {header}
-        {problem ?? <Text muted>{labels.loading}</Text>}
-      </Stack>
-    )
-  }
-  if (results) {
-    return (
-      <Stack gap="sm">
-        {header}
+  const page = (content: OrcaNode) => (
+    <Stack gap="xs">
+      {toolbar}
+      {notices}
+      <Stack gap="md">
         {problem}
-        <SearchResults data={data} items={results} />
+        {content}
       </Stack>
-    )
-  }
+    </Stack>
+  )
+  if (!data) return page(problem ? null : <Text muted>{labels.loading}</Text>)
+  if (results) return page(<SearchResults data={data} items={results} />)
   const rows =
     data.bots.pinned.length +
     (data.bots.active?.length ?? 0) +
     data.bots.folded.length +
     data.environments.reduce((n, s) => n + s.pinned.length + s.active.length + s.older.length + s.olderHidden + (s.error ? 1 : 0), 0)
   if (rows === 0) {
-    return (
-      <Stack gap="sm">
-        {header}
-        {problem}
-        {data.loadingPaired ? null : <EmptyState icon="check" title={labels.empty} description={labels.emptyHint} />}
-      </Stack>
-    )
+    return page(data.loadingPaired ? null : <EmptyState icon="check" title={labels.empty} description={labels.emptyHint} />)
   }
-  return (
-    <Stack gap="md">
-      {header}
-      {problem}
-      <Bots bots={data.bots} />
-      {data.environments.map((section) => (
-        <Environment key={section.id} section={section} />
-      ))}
-    </Stack>
-  )
+  return page([
+    <Bots key="bots" bots={data.bots} />,
+    ...data.environments.map((section) => <Environment key={section.id} section={section} />)
+  ])
 }

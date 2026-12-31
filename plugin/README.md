@@ -53,6 +53,7 @@ The manifest requests `workspace:read`, `workspace:write`, `agent:read`, `storag
 
 Focus groups workspaces by computer. Each row shows `project · workspace`, a task or tab title when available, and the age of the activity. If two rows have the same name on one computer, a short path distinguishes them. The current workspace has a highlighted background.
 
+- **Fold the bots.** The **Bots** heading hides or shows every bot at once and keeps their counts. The status counts, search and refresh stay at the top while you scroll.
 - **Open a row.** A worker that runs as a chat without a terminal opens on its chat tab. Otherwise Focus selects an existing terminal. If only sleeping tabs remain, Focus opens the workspace as Orca's sidebar does, which can resume its Claude or Codex session. If a Git workspace has no tabs at all, Focus opens a plain shell on the computer that owns the checkout.
 - **Keep a follow-up.** By default a gray dot survives restarts and workspace switches. New work updates that row. Clear it with the follow-up control or the option on the first × screen. Unstar a pinned row first. Closing the last terminal also ends retention.
 - **Star a workspace or bot.** Pinned workspaces stay at the top of their computer's section. Pinned bots stay visible above the collapsed bot list.
