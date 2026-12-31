@@ -7,7 +7,7 @@ These notes describe each version at the time it shipped. For current behavior, 
 ### Find the Orca CLI on Windows again
 
 - Reading paired computers on Windows no longer fails with `ENOENT ... runtime\bun-aot\resources\bin\orca.exe`. Current Orca runs plugins on a bundled runtime instead of `Orca.exe`, and Focus looked for the CLI next to that runtime. It now uses the resources folder Orca names, or works it out from the runtime's path.
-- The same fix restores the path to Orca's desktop client on Windows, which Focus uses to open paired workspaces and chat tabs. Checked with path tests, not yet on a Windows computer.
+- The same fix restores the path to Orca's desktop client on Windows, which Focus uses to open paired workspaces and chat tabs. Checked on Windows 11: the paired computers load again and the desktop client answers.
 
 ## 0.9.12
 
