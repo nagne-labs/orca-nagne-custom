@@ -298,7 +298,7 @@ export function chatSession(agents: readonly AgentRow[]): string | undefined {
 
 /** Orca can retain a pane and handle after stopping its process. Missing fields are ambiguous. */
 export function processless(t: Terminal): boolean {
-  return t.ptyId === null && t.incarnationId === null && t.connected === true && t.orphaned === false &&
+  return t.ptyId === null && t.incarnationId === null && t.orphaned === false &&
     t.executionHostId === 'local' && !!t.handle && /^term_[a-z0-9-]+$/i.test(t.handle) && !!t.tabId && !!t.leafId
 }
 
@@ -308,7 +308,11 @@ export function detachedPty(t: { orphaned?: boolean; connected?: boolean; ptyId?
     t.tabId === `pty:${t.ptyId}` && t.leafId === t.tabId
 }
 
-/** Resolve live panes at click time. Never send input or a wake request to a sleeping agent. */
+/**
+ * The pane a click should show, looked up at click time: a live one, else a detached one, else a
+ * sleeping tab (no `ptyId`), which Orca may wake when it shows it, as its sidebar does. A plain shell
+ * is created only in a checkout with no tabs at all. Focus itself never sends input.
+ */
 export async function resolveTerminal(source: Source, cli: string, run: CliRun, current: () => boolean) {
   const { env, ws, worktreeId } = source
   const local = env === LOCAL_ENV
@@ -331,10 +335,12 @@ export async function resolveTerminal(source: Source, cli: string, run: CliRun, 
   const detached = result.terminals.filter((t) => detachedPty(t) && t.handle)
   if (detached.length) return detached.find((t) => t.handle === preferred) ?? detached[0]
 
-  // Require a complete inventory with no processes, then verify the checkout before creating.
+  const asleep = result.terminals.filter(processless)
+  if (asleep.length) return asleep.find((t) => t.handle === preferred) ?? asleep[0]
+
+  // Require a complete, empty inventory, then verify the checkout before creating.
   if (source.bot || ws.kind !== 'worktree' || !ws.path || !selector.startsWith('identity:') ||
-      result.truncated !== false || result.totalCount !== result.terminals.length ||
-      !result.terminals.every(processless)) return
+      result.truncated !== false || result.totalCount !== 0 || result.terminals.length) return
   const { worktree } = await run(cli, ['worktree', 'show', ...scope]) as { worktree?: {
     id?: string; identity?: { key?: string }; hostId?: string; path?: string; git?: { path?: string }; isArchived?: boolean
   } }
@@ -343,8 +349,7 @@ export async function resolveTerminal(source: Source, cli: string, run: CliRun, 
       worktree.path !== ws.path || worktree.git?.path !== ws.path || worktree.isArchived !== false) return
   const { terminal } = await run(cli, ['terminal', 'create', ...scope]) as { terminal?: Terminal }
   if (!current() || !terminal?.handle || !/^term_[a-z0-9-]+$/i.test(terminal.handle) ||
-      terminal.executionHostId !== 'local' || terminal.worktreeId !== worktree.id || !terminal.ptyId ||
-      result.terminals.some((t) => t.handle === terminal.handle || t.tabId === terminal.tabId)) return
+      terminal.executionHostId !== 'local' || terminal.worktreeId !== worktree.id || !terminal.ptyId) return
   return terminal
 }
 

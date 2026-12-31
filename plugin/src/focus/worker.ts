@@ -533,9 +533,11 @@ export function activateFocus(orca: OrcaWorkerApi, deps: {
       return (await orca.host.call('workspace.open', { workspaceId })).opened
     }
     const cli = (await readSettings(orca)).orcaCli || resolveCli()
-    const terminalId = (await resolveTerminal(source, cli, deps.terminalCli ?? runCli, current))?.handle
-    if (!current() || !terminalId) return false
-    return (await orca.host.call('terminal.focus', { terminalId })).focused
+    const pane = await resolveTerminal(source, cli, deps.terminalCli ?? runCli, current)
+    if (!current() || !pane?.handle) return false
+    // Only sleeping tabs are left: open the workspace as a sidebar click does, so Orca wakes them.
+    if (!pane.ptyId) return (await orca.host.call('workspace.open', { workspaceId })).opened
+    return (await orca.host.call('terminal.focus', { terminalId: pane.handle })).focused
   }
 
   /** Share one lookup and creation across double clicks, including status bar shortcuts. */

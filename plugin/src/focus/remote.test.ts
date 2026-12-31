@@ -206,26 +206,39 @@ describe('paired workspace navigation', () => {
     assert.deepEqual(calls, [{ executionHostId: 'runtime:work%20%2F%20pc', worktreeId, tabId: 'agent', leafId: 'split' }])
   })
 
-  test('an empty checkout or one with only a sleeping tab gets one plain shell revealed on this desktop', async () => {
-    for (const terminals of [[], [inactive]]) {
+  test('an empty checkout gets one plain shell revealed on this desktop', async () => {
+    for (const revealed of [true, false]) {
       const calls: string[][] = []
       const targets: RevealTarget[] = []
       const remote = createCliRemote('orca', async (_, args) => {
         calls.push(args)
-        if (args[1] === 'list') return { terminals, totalCount: terminals.length, truncated: false }
+        if (args[1] === 'list') return { terminals: [], totalCount: 0, truncated: false }
         if (args[1] === 'show') return { worktree }
         return { terminal: created }
-      }, async (target) => { targets.push(target); return !terminals.length })
-      assert.equal(await remote.open!(source, '', () => true), !terminals.length)
+      }, async (target) => { targets.push(target); return revealed })
+      assert.equal(await remote.open!(source, '', () => true), revealed)
       assert.deepEqual(calls, [['terminal', 'list', ...scope], ['worktree', 'show', ...scope], ['terminal', 'create', ...scope]])
       assert.deepEqual(targets, [{ executionHostId: source.ws.hostId, worktreeId, tabId: 'new', leafId: 'split' }])
     }
   })
 
-  test('incomplete, disconnected or ambiguous inventories never trigger creation', async () => {
+  // Orca 1.4.328 lists a sleeping tab as `connected: false`; earlier versions said true.
+  test('a checkout with only sleeping tabs reveals one of them instead of creating a shell', async () => {
+    for (const connected of [false, true]) {
+      const targets: RevealTarget[] = []
+      const remote = createCliRemote('orca', async (_, args) => {
+        assert.equal(args[1], 'list')
+        return { terminals: [{ ...inactive, connected }], totalCount: 1, truncated: false }
+      }, async (target) => { targets.push(target); return true })
+      assert.equal(await remote.open!(source, '', () => true), true)
+      assert.deepEqual(targets, [{ executionHostId: source.ws.hostId, worktreeId, tabId: 'old', leafId: 'leaf' }])
+    }
+  })
+
+  test('incomplete or ambiguous inventories never trigger creation', async () => {
     for (const result of [{ terminals: [] }, { terminals: [], truncated: true, totalCount: 0 },
       { terminals: [], truncated: false, totalCount: 1 },
-      ...[{ ...inactive, connected: false }, { ...inactive, orphaned: true }, { ...inactive, incarnationId: undefined }]
+      ...[{ ...inactive, orphaned: true }, { ...inactive, incarnationId: undefined }]
         .map((pane) => ({ terminals: [pane], totalCount: 1, truncated: false }))]) {
       const remote = createCliRemote('orca', async (_, args) => {
         assert.equal(args[1], 'list')
